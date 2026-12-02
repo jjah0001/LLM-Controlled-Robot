@@ -34,6 +34,21 @@ from std_msgs.msg import String
 from claude_ros import calibration as cal_mod, control, intent as intent_mod, perception
 
 BLOCKING_FLAGS = ('blocked', 'emergency', 'cliff', 'no_forward', 'no_cliff')
+CLOSING_WINDOW_S = 0.3      # front clearance history used to measure the approach speed
+MAX_CLOSING_MPS = 2.0       # faster than this between scans: a different object, not motion
+
+
+def closing_speed(history) -> float | None:
+    """Approach speed (m/s, + = getting closer) from (time, front clearance) samples, oldest first.
+
+    None until the window holds two samples a useful time apart.
+    """
+    if len(history) < 2:
+        return None
+    (t0, d0), (t1, d1) = history[0], history[-1]
+    if t1 - t0 < 0.08:
+        return None
+    return (d0 - d1) / (t1 - t0)
 
 
 def self_mask_triples(flat) -> tuple:
@@ -175,6 +190,8 @@ class MotionController(Node):
         self._last_goal = None            # how the last one ended, for Claude
         self._stall_log = collections.deque()     # (time, progress) while a goal is moving
         self._stalled_t = -math.inf
+        self._front_log = collections.deque()     # (time, LiDAR front clearance) per scan
+        self._closing = None                      # measured approach speed ahead (m/s)
 
         self.create_subscription(LaserScan, '/scan', self._scan_cb, qos_profile_sensor_data)
         self.create_subscription(Range, 'ultrasonic/range', self._range_cb, 10)
@@ -206,10 +223,14 @@ class MotionController(Node):
         count of whole turns), and smears each scan, so the commanded rate is scaled down by
         the learned turn_rate_scale to keep the real rate under max_real_turn_rate.
         """
-        lim = self.limits
-        cap = self.max_real_turn / max(1e-3, self._cal().turn_scale)
+        lim, cal = self.limits, self._cal()
+        cap = self.max_real_turn / max(1e-3, cal.turn_scale)
+        # Likewise, where the floor is known to drive faster than commanded, lower the
+        # commanded top speed so the real one stays within max_linear (never raise it).
+        linear = lim.max_linear / max(1.0, cal.drive_scale)
         return dataclasses.replace(
-            lim, max_angular=max(lim.min_turn_rate, min(lim.max_angular, cap)))
+            lim, max_angular=max(lim.min_turn_rate, min(lim.max_angular, cap)),
+            max_linear=max(lim.min_drive_speed, linear))
 
     # ── Inputs ────────────────────────────────────────────────────────────────
 
@@ -220,6 +241,7 @@ class MotionController(Node):
         ang, rng = perception.scan_to_polar(
             msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max,
             self.geom)
+        self._update_closing(now, perception.corridor_clearance(ang, rng, self.geom))
         profile = perception.range_profile(ang, rng)
         cal = self._cal()
         cmd_rot, cmd_lin = self._cmd_rot, self._cmd_lin
@@ -264,6 +286,20 @@ class MotionController(Node):
                 cal.turn_scale = cal_mod.learn_scale(cal.turn_scale, rot, cmd_rot)
             self._heading += rot
         self._odom += cmd_lin * cal.drive_scale
+
+    def _update_closing(self, now: float, front):
+        """Measure how fast the gap ahead is really shrinking, whatever the motors were told."""
+        log = self._front_log
+        if log and (front is None or now - log[-1][0] > self.scan_timeout or abs(
+                log[-1][1] - front) > MAX_CLOSING_MPS * (now - log[-1][0])):
+            log.clear()             # nothing ahead, a gap in the scans, or a new object
+        if front is None:
+            self._closing = None
+            return
+        log.append((now, front))
+        while now - log[0][0] > CLOSING_WINDOW_S:
+            log.popleft()
+        self._closing = closing_speed(log)
 
     def _measure_drive(self, goal: Goal, ang, rng, profile, cmd_rot: float, cmd_lin: float):
         """Distance and heading on a fixed drive, both matched against the drive's first scan."""
@@ -550,7 +586,8 @@ class MotionController(Node):
         return control.Perception(
             front=front, rear=lidar_rear, side_left=side_l, side_right=side_r,
             front_known=scan_ok or us_ok, rear_known=scan_ok,
-            cliff_front=cliff_front, cliff_rear=cliff_rear, cliff_known=cliff_known)
+            cliff_front=cliff_front, cliff_rear=cliff_rear, cliff_known=cliff_known,
+            front_closing=self._closing if scan_ok else None)
 
     # ── Control loop ──────────────────────────────────────────────────────────
 

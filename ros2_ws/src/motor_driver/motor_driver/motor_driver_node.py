@@ -28,7 +28,7 @@ from std_msgs.msg import String
 import RPi.GPIO as GPIO
 
 from motor_driver.kinematics import (
-    SURFACES, StartKick, duty_range, fraction_to_duty, twist_to_wheels)
+    SURFACES, DutySlew, StartKick, duty_range, fraction_to_duty, twist_to_wheels)
 
 # BCM pins. Motor A = left, motor B = right.
 IN1, IN2, ENA = 17, 22, 18
@@ -63,6 +63,8 @@ class MotorDriver(Node):
         p('cmd_timeout_s', 0.5)
         p('invert_left', False)
         p('invert_right', False)
+        p('duty_rise_per_s', 200.0)         # % duty per s a wheel may speed up by; 0 = no limit
+        p('brake_on_stop', True)            # short the motors when stopped instead of coasting
         g = lambda n: self.get_parameter(n).value  # noqa: E731
         self.max_wheel = float(g('max_wheel_speed_mps'))
         self.track = float(g('track_width_m'))
@@ -77,6 +79,8 @@ class MotorDriver(Node):
         self.timeout = float(g('cmd_timeout_s'))
         self.inv_l = -1.0 if g('invert_left') else 1.0
         self.inv_r = -1.0 if g('invert_right') else 1.0
+        self.duty_rise = max(0.0, float(g('duty_rise_per_s')))
+        self.brake = bool(g('brake_on_stop'))
 
         GPIO.setwarnings(False)
         GPIO.setmode(GPIO.BCM)
@@ -87,6 +91,7 @@ class MotorDriver(Node):
         self.pwm_a.start(0)
         self.pwm_b.start(0)
         self._kick_a, self._kick_b = StartKick(), StartKick()
+        self._slew_a, self._slew_b = DutySlew(), DutySlew()
 
         self._last_cmd = self.get_clock().now()
         self._wheels = (0.0, 0.0)
@@ -168,16 +173,21 @@ class MotorDriver(Node):
     def _drive(self, left, right):
         # Forward = IN2 high on the left motor and IN3 high on the right (as wired).
         now = time.monotonic()
-        self._set(self.pwm_a, IN2, IN1, left, self._kick_a, now)
-        self._set(self.pwm_b, IN3, IN4, right, self._kick_b, now)
+        self._set(self.pwm_a, IN2, IN1, left, self._kick_a, self._slew_a, now)
+        self._set(self.pwm_b, IN3, IN4, right, self._kick_b, self._slew_b, now)
         self._stopped = left == 0.0 and right == 0.0
 
-    def _set(self, pwm, pin_fwd, pin_rev, fraction, kick, now):
+    def _set(self, pwm, pin_fwd, pin_rev, fraction, kick, slew, now):
         duty = fraction_to_duty(fraction, self.min_duty, self.max_duty, self.deadband)
+        duty = slew.apply(duty, fraction, now, self.duty_rise)
         duty = kick.apply(duty, fraction, now, self.kick_duty, self.kick_s)
         if duty == 0.0:
             GPIO.output(pin_fwd, GPIO.LOW)
             GPIO.output(pin_rev, GPIO.LOW)
+            # L298N: enable high with both inputs equal shorts the motor ("fast motor stop"),
+            # so the wheels brake instead of coasting on. Draws no current once stopped.
+            pwm.ChangeDutyCycle(100.0 if self.brake else 0.0)
+            return
         elif fraction > 0:
             GPIO.output(pin_fwd, GPIO.HIGH)
             GPIO.output(pin_rev, GPIO.LOW)

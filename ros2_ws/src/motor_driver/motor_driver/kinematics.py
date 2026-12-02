@@ -37,6 +37,34 @@ def duty_range(surface, presets, min_override, max_duty):
     return min_duty, max_duty
 
 
+class DutySlew:
+    """Limit how fast one wheel's duty may rise, so the motor never jumps from 0 to min_duty.
+
+    Every non-zero wheel command maps to at least ``min_duty``, so without this the first
+    tick of any move (and every reversal) is a step from 0 % straight to 60-80 % PWM: a lurch
+    that the velocity ramp upstream can't see. Falling duty (slowing, stopping, an emergency
+    stop) is never delayed.
+    """
+
+    def __init__(self):
+        self._duty = 0.0
+        self._sign = 0
+        self._t = None
+
+    def apply(self, duty, fraction, now, rise_per_s):
+        """Return the duty to use at time ``now`` (s); ``rise_per_s`` <= 0 disables the limit."""
+        dt = 0.0 if self._t is None else min(0.2, max(0.0, now - self._t))
+        self._t = now
+        sign = (fraction > 0) - (fraction < 0) if duty > 0.0 else 0
+        if sign != self._sign:
+            self._duty, dt = 0.0, 0.0   # a new direction starts again from rest
+        self._sign = sign
+        if rise_per_s > 0.0 and duty > self._duty:
+            duty = min(duty, self._duty + rise_per_s * dt)
+        self._duty = duty
+        return duty
+
+
 class StartKick:
     """Briefly raise one wheel's duty when it starts from rest or reverses.
 

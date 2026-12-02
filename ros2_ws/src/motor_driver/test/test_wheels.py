@@ -49,3 +49,14 @@ def test_start_kick_only_on_start_and_reverse():
 
 def test_start_kick_disabled():
     assert StartKick().apply(65.0, 0.1, 0.0, 90.0, 0.0) == 65.0
+
+
+def test_duty_slew_softens_starts_but_never_delays_stops():
+    from motor_driver.kinematics import DutySlew
+    slew = DutySlew()
+    assert slew.apply(60.0, 0.1, 0.00, 200.0) == 0.0             # first tick starts from rest
+    assert abs(slew.apply(60.0, 0.1, 0.05, 200.0) - 10.0) < 1e-9  # rises 200 %/s
+    assert abs(slew.apply(60.0, 0.1, 0.10, 200.0) - 20.0) < 1e-9
+    assert slew.apply(0.0, 0.0, 0.15, 200.0) == 0.0               # stop is immediate
+    assert slew.apply(60.0, -0.1, 0.20, 200.0) == 0.0             # reversing restarts from rest
+    assert DutySlew().apply(60.0, 0.1, 0.0, 0.0) == 60.0          # 0 disables the limit

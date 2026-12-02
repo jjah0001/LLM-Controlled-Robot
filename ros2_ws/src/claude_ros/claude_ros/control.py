@@ -11,8 +11,13 @@ Pipeline each control tick (default 20 Hz):
                 and never travel toward an edge (drop) seen by the cliff sensors
   3. steer    = add a small bias away from walls that are close beside the robot
   4. ramp     = move the commanded velocity toward the target under acceleration limits
-  5. e-stop   = bypass the ramp and zero forward/backward speed inside hard_stop_distance
-                or as soon as a cliff sensor sees an edge in the direction of travel
+  5. e-stop   = bypass the ramp and zero forward/backward speed once the clearance is inside
+                hard_stop_distance plus the distance needed to stop from the real speed, or as
+                soon as a cliff sensor sees an edge in the direction of travel
+
+The motors have no encoders and their PWM never drops below min_duty, so the real speed can be
+several times the commanded one. Steps 2 and 5 therefore also use the approach speed measured
+from the LiDAR (Perception.front_closing) whenever it is known, not only the command.
 """
 from __future__ import annotations
 
@@ -24,17 +29,20 @@ from dataclasses import dataclass, field
 class ControlLimits:
     max_linear: float = 0.25          # m/s
     max_angular: float = 1.2          # rad/s
-    accel_linear: float = 0.35        # m/s^2 when speeding up
+    accel_linear: float = 0.25        # m/s^2 when speeding up
     decel_linear: float = 0.8         # m/s^2 when slowing down
-    accel_angular: float = 2.5        # rad/s^2
-    stop_distance: float = 0.20       # m of clearance at which travel in that direction stops
-    slow_distance: float = 0.70       # m of clearance at which slowing down begins
+    accel_angular: float = 1.5        # rad/s^2
+    stop_distance: float = 0.25       # m of clearance at which travel in that direction stops
+    slow_distance: float = 0.90       # m of clearance at which slowing down begins
     hard_stop_distance: float = 0.10  # m of clearance that triggers an immediate stop
+    reaction_time_s: float = 0.25     # s from an obstacle being scanned to the motors braking
+    brake_decel: float = 1.0          # m/s^2 the robot is assumed to brake at (conservative)
+    overspeed_margin: float = 0.05    # m/s measured speed may exceed the clearance cap by
     avoid_distance: float = 0.15      # m side gap below which steering bias kicks in
     avoid_gain: float = 0.6           # rad/s of bias at zero side gap, at full speed
-    max_turn_while_blocked: float = 0.8  # rad/s cap for turning in place near obstacles
+    max_turn_while_blocked: float = 0.6  # rad/s cap for turning in place near obstacles
     turn_tolerance: float = math.radians(2.0)  # rad: a fixed turn is done this close to target
-    min_turn_rate: float = 0.35       # rad/s: a fixed turn never creeps slower than this
+    min_turn_rate: float = 0.25       # rad/s: a fixed turn never creeps slower than this
     drive_tolerance: float = 0.01     # m: a fixed distance is done this close to target
     min_drive_speed: float = 0.05     # m/s: a fixed distance never creeps slower than this
     drive_decel: float = 0.4          # m/s^2 planned when easing off before a fixed distance
@@ -63,6 +71,7 @@ class Perception:
     cliff_front: bool = False        # a cliff sensor sees an edge (drop) ahead
     cliff_rear: bool = False         # a cliff sensor sees an edge behind
     cliff_known: bool = True         # False when cliff sensors are enabled but silent
+    front_closing: float | None = None  # m/s the gap ahead is really shrinking at (LiDAR)
 
 
 @dataclass
@@ -86,6 +95,12 @@ def clearance_speed_cap(clearance, limits: ControlLimits) -> float:
         return 0.0
     span = max(1e-6, limits.slow_distance - limits.stop_distance)
     return limits.max_linear * clamp((clearance - limits.stop_distance) / span, 0.0, 1.0)
+
+
+def stopping_distance(speed: float, limits: ControlLimits) -> float:
+    """Distance (m) covered while reacting to and braking from ``speed`` (m/s)."""
+    speed = max(0.0, speed)
+    return speed * limits.reaction_time_s + speed * speed / (2.0 * max(1e-3, limits.brake_decel))
 
 
 def avoidance_bias(side_left, side_right, speed_fraction, limits: ControlLimits) -> float:
@@ -168,6 +183,14 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
         elif cap < v_target:
             flags.append('blocked_front' if cap == 0.0 else 'slowing_front')
         v_target = min(v_target, cap)
+        # Speed governor: the cap above is in commanded m/s, but the motors may really be
+        # running much faster. If the LiDAR sees the gap closing faster than the cap allows,
+        # scale the command down by the same ratio.
+        real = p.front_closing
+        if (v_target > 0.0 and p.front is not None and real is not None
+                and real > cap + limits.overspeed_margin):
+            v_target = min(v_target, max(0.0, state.linear) * cap / real)
+            flags.append('overspeed_front')
     elif v_target < 0.0:
         # Reversing without a rear sensor is allowed only at a crawl.
         cap = clearance_speed_cap(p.rear, limits) if p.rear_known else 0.3 * limits.max_linear
@@ -206,11 +229,15 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
     v = ramp(state.linear, v_target, limits.accel_linear, limits.decel_linear, dt)
     w = ramp(state.angular, w_target, limits.accel_angular, limits.accel_angular * 2.0, dt)
 
-    # 5. Emergency stop overrides the ramp.
-    if v > 0.0 and p.front is not None and p.front <= limits.hard_stop_distance:
-        v = 0.0
-        flags.append('emergency_stop_front')
-    if v < 0.0 and p.rear is not None and p.rear <= limits.hard_stop_distance:
+    # 5. Emergency stop overrides the ramp: stop once the robot could no longer brake before
+    #    hard_stop_distance at the speed it is really doing (measured, if faster than asked).
+    if v > 0.0 and p.front is not None:
+        real = max(v, p.front_closing or 0.0)
+        if p.front <= limits.hard_stop_distance + stopping_distance(real, limits):
+            v = 0.0
+            flags.append('emergency_stop_front')
+    if v < 0.0 and p.rear is not None and (
+            p.rear <= limits.hard_stop_distance + stopping_distance(-v, limits)):
         v = 0.0
         flags.append('emergency_stop_rear')
     if v > 0.0 and edge_ahead:

@@ -146,3 +146,30 @@ def test_fixed_distance_still_obeys_the_safety_layer():
     assert state.linear == 0.0 and 'blocked_front' in state.flags
     state, _ = _run(intent, c.Perception(cliff_front=True, front_known=True), 2.0)
     assert state.linear == 0.0
+
+
+def test_measured_overspeed_scales_the_command_down():
+    # Commanded at the clearance cap, but the LiDAR sees the robot closing 3x faster.
+    cap = c.clearance_speed_cap(0.5, LIM)
+    moving = c.ControllerState(linear=cap)
+    fast = c.Perception(front=0.5, front_known=True, front_closing=3.0 * cap)
+    state = c.step(moving, c.Intent(linear=1.0, expires_at=100.0), fast, LIM, 1.0, 0.05)
+    assert 'overspeed_front' in state.flags
+    assert state.linear < cap
+
+
+def test_emergency_stop_allows_for_the_real_speed():
+    moving = c.ControllerState(linear=0.05)
+    intent = c.Intent(linear=1.0, expires_at=100.0)
+    # At the commanded 0.05 m/s, 0.3 m of clearance is plenty...
+    slow = c.Perception(front=0.3, front_known=True, front_closing=0.05)
+    assert 'emergency_stop_front' not in c.step(moving, intent, slow, LIM, 1.0, 0.05).flags
+    # ...but not when the LiDAR measures the robot really closing at 0.6 m/s.
+    fast = c.Perception(front=0.3, front_known=True, front_closing=0.6)
+    state = c.step(moving, intent, fast, LIM, 1.0, 0.05)
+    assert state.linear == 0.0 and 'emergency_stop_front' in state.flags
+
+
+def test_stopping_distance_grows_with_speed():
+    assert c.stopping_distance(0.0, LIM) == 0.0
+    assert c.stopping_distance(0.5, LIM) > 2 * c.stopping_distance(0.25, LIM)
