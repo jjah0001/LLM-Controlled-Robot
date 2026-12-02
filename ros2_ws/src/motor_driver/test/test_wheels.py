@@ -60,3 +60,12 @@ def test_duty_slew_softens_starts_but_never_delays_stops():
     assert slew.apply(0.0, 0.0, 0.15, 200.0) == 0.0               # stop is immediate
     assert slew.apply(60.0, -0.1, 0.20, 200.0) == 0.0             # reversing restarts from rest
     assert DutySlew().apply(60.0, 0.1, 0.0, 0.0) == 60.0          # 0 disables the limit
+
+
+def test_turning_on_the_spot_gets_more_power():
+    from motor_driver.kinematics import command_min_duty, is_spin
+    assert is_spin(-0.2, 0.2) and not is_spin(0.2, 0.4) and not is_spin(0.0, 0.3)
+    assert command_min_duty(-0.2, 0.2, 50.0, 80.0, 100.0) == 80.0    # spin
+    assert command_min_duty(0.2, 0.4, 50.0, 80.0, 100.0) == 50.0     # curve
+    assert command_min_duty(-0.2, 0.2, 50.0, 80.0, 70.0) == 70.0     # never above max
+    assert command_min_duty(-0.2, 0.2, 60.0, 40.0, 100.0) == 60.0    # never below min

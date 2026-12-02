@@ -646,8 +646,10 @@ Carpet needs more power than a hard floor, so there are two presets:
 | Setting (`motor_driver` in `config/robot.yaml`) | Default | Meaning |
 |---|---|---|
 | `surface` | `hard_floor` | Active preset: `hard_floor` or `carpet` |
-| `hard_floor_min_duty` | `60` | Minimum duty % on wood, tiles, lino |
-| `carpet_min_duty` | `80` | Minimum duty % on carpet and rugs |
+| `hard_floor_min_duty` | `45` | Minimum duty % on wood, tiles, lino |
+| `carpet_min_duty` | `50` | Minimum duty % on carpet and rugs |
+| `hard_floor_spin_min_duty` | `60` | Minimum duty % for turning on the spot on a hard floor |
+| `carpet_spin_min_duty` | `65` | Minimum duty % for turning on the spot on carpet |
 | `min_duty` | `-1` | Set to 0-100 to override both presets (`-1` = use the preset) |
 | `max_duty` | `100` | Duty % at full speed (lower it to cap power) |
 | `kick_duty` | `100` | Duty % for a short burst when a wheel starts or reverses |
@@ -698,6 +700,11 @@ the safety layer), measures with the LiDAR and ultrasonic how far the robot real
 prints the lowest duty that still moves it, with a recommended preset 5 above. Put that into
 `robot.yaml` (`carpet_min_duty`, or `hard_floor_min_duty` after a run with
 `surface:=hard_floor`). Ctrl+C stops it, and the motor settings are put back either way.
+
+Turning on the spot drags the wheels sideways, so it needs more power than driving, and it has
+its own presets (`*_spin_min_duty`, used only when the two sides turn opposite ways). Measure
+them with `--turn`, which runs 45° turns left and back at each step and counts only turns that
+end within 5° of the angle. Give it some room around the robot.
 
 **Finding your numbers by hand:** the robot will drive forward slowly, so put it on the floor
 with at least 2 m of open space in front (the safety layer stops it before a wall). Run

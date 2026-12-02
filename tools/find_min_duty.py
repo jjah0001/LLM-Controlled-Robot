@@ -14,12 +14,14 @@ furniture 1.5-3 m straight ahead, with about 0.8 m clear behind. Then:
     python3 ~/LLM-Controlled-Robot/tools/find_min_duty.py              # in a second terminal
 
 (surface:=hard_floor on a hard floor: the result is for the floor mode the motors are in.)
-Add --dry-run to check everything is connected without moving.
+Add --dry-run to check everything is connected without moving, and --turn to measure turning
+on the spot instead (it needs more power than driving: *_spin_min_duty in robot.yaml).
 
 It moves forward and back by a few centimetres to about 0.5 m at each step and stays in about
-the same place. Ctrl+C stops it at once; the motor settings are put back either way. Copy the
-recommended value into ros2_ws/src/claude_ros/config/robot.yaml (hard_floor_min_duty or
-carpet_min_duty, for the floor you tested).
+the same place (with --turn, it turns 45 degrees left and back on the spot at each step).
+Ctrl+C stops it at once; the motor settings are put back either way. Copy the recommended
+value into ros2_ws/src/claude_ros/config/robot.yaml (hard_floor_min_duty or carpet_min_duty,
+or the *_spin_min_duty ones with --turn, for the floor you tested).
 """
 import argparse
 import json
@@ -39,6 +41,9 @@ SETTLE_S = 1.2           # wait for the robot to stop, then measure
 MIN_START_M = 1.2        # front clearance needed before a forward burst
 ABORT_FRONT_M = 0.9      # stop a burst if the front gets this close
 STALL_M = 0.03           # moved less than this: the wheels stalled
+TURN_DEG = 45.0          # --turn: a fixed turn this size, left then back
+TURN_TOLERANCE_DEG = 5.0  # --turn: it must end this close to the angle to count
+STALL_DEG = 1.0          # --turn: turn_burst returns 0 for a failed turn
 
 
 class DutyProbe(Node):
@@ -89,9 +94,9 @@ class DutyProbe(Node):
         if not result.successful:
             raise RuntimeError(f'motor_driver refused duty {min_duty}-{max_duty}: {result.reason}')
 
-    def drive(self, linear, seconds, reason, back_to=None):
-        """Drive for ``seconds``; backing up, stop early once the front reaches ``back_to``."""
-        msg = String(data=json.dumps({'linear': linear, 'angular': 0.0, 'turn_deg': 0.0,
+    def drive(self, linear, seconds, reason, back_to=None, angular=0.0, heading_back=None):
+        """Drive for ``seconds``; stop early once back at ``back_to`` / ``heading_back``."""
+        msg = String(data=json.dumps({'linear': linear, 'angular': angular, 'turn_deg': 0.0,
                                       'distance_m': 0.0, 'duration_s': 0.5, 'reason': reason}))
         end = time.monotonic() + seconds
         while time.monotonic() < end:
@@ -101,6 +106,10 @@ class DutyProbe(Node):
             if linear > 0 and front is not None and front < ABORT_FRONT_M:
                 break
             if back_to is not None and front is not None and front >= back_to:
+                break
+            h = self.heading()
+            if heading_back is not None and h is not None and (
+                    (angular < 0 and h <= heading_back) or (angular > 0 and h >= heading_back)):
                 break
         self.stop()
 
@@ -115,6 +124,61 @@ class DutyProbe(Node):
         if s is None or time.monotonic() - self._summary_t > 1.0:
             return None
         return s.get('front_clearance_m')
+
+    def heading(self):
+        """Heading in degrees from the LiDAR (None when it is only a guess)."""
+        s = self._summary
+        if s is None or time.monotonic() - self._summary_t > 1.0:
+            return None
+        h = s.get('heading') or {}
+        return h.get('heading_deg') if h.get('measured_by') == 'lidar' else None
+
+    def still_heading(self):
+        samples = []
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            self.spin_for(0.1)
+            h = self.heading()
+            if h is not None:
+                samples.append(h)
+        return statistics.median(samples) if samples else None
+
+    def goal_result(self, sent_t, timeout):
+        """Wait for the fixed turn sent at ``sent_t`` to end; return its last_goal, or None."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            self.spin_for(0.2)
+            s = self._summary
+            if s and self._summary_t > sent_t + 0.5 and not s.get('goal') and s.get('last_goal'):
+                return s['last_goal']
+        return None
+
+    def turn_burst(self, duty):
+        """A real 45 deg turn on the spot at ``duty`` %, then back.
+
+        Short bursts overstate what works: the wheels can break free for a moment but not
+        keep the robot turning, and a fixed turn's small, slow corrections need the most
+        power of all. So this runs the same fixed turn Claude uses and checks how it ended.
+        Returns degrees turned (0 when it stalled or lost count), or None to stop.
+        """
+        if self.heading() is None:
+            print('  No LiDAR heading: stopping.')
+            return None
+        results = []
+        for angle in (TURN_DEG, -TURN_DEG):
+            msg = {'turn_deg': angle, 'angular': 0.5, 'duration_s': 6.0,
+                   'reason': f'duty probe {duty:.0f}% turn'}
+            sent = time.monotonic()
+            self._intent.publish(String(data=json.dumps(msg)))
+            goal = self.goal_result(sent, 15.0)
+            self.spin_for(SETTLE_S)
+            ok = goal and goal.get('result') == 'done' and goal.get('measured_by') == 'lidar'
+            results.append(abs(goal['turned_deg']) if ok else 0.0)
+            if not ok:
+                break
+        turned = min(results)
+        # Count it only if both turns ended within TURN_TOLERANCE_DEG of the angle.
+        return turned if turned >= TURN_DEG - TURN_TOLERANCE_DEG else 0.0
 
     def still_front(self):
         """Median front clearance over half a second, standing still."""
@@ -152,6 +216,8 @@ def main():
     ap.add_argument('--start', type=float, default=80.0, help='first duty %% to try')
     ap.add_argument('--step', type=float, default=5.0, help='duty %% to lower by each step')
     ap.add_argument('--lowest', type=float, default=25.0, help='never go below this duty %%')
+    ap.add_argument('--turn', action='store_true',
+                    help='measure turning on the spot instead of driving straight')
     ap.add_argument('--dry-run', action='store_true',
                     help='check the connection and settings without moving the robot')
     args = ap.parse_args()
@@ -161,7 +227,10 @@ def main():
     min0, max0, surface = probe.get_duty()
     print(f'Floor mode: {surface}. Testing duties from {args.start:.0f}% down; '
           'Ctrl+C stops at once.\n')
-    print(' duty   moved forward in one burst')
+    unit, stall = ('deg', STALL_DEG) if args.turn else ('m', STALL_M)
+    heading = (f'turned (of {TURN_DEG:.0f} deg; 0 = failed)' if args.turn
+               else 'moved forward in one burst')
+    print(' duty   ' + heading)
     results = []
     try:
         probe.spin_for(1.0)                     # collect a fresh summary first
@@ -174,12 +243,13 @@ def main():
         duty = args.start
         while duty >= args.lowest:
             probe.set_duty(duty, duty)          # every wheel command runs at exactly this duty
-            moved = probe.burst(duty)
+            moved = probe.turn_burst(duty) if args.turn else probe.burst(duty)
             if moved is None:
                 break
-            print(f' {duty:4.0f}%  {moved:+.2f} m' + ('   <- stalled' if moved < STALL_M else ''))
+            mark = '   <- stalled' if moved < stall else ''
+            print(f' {duty:4.0f}%  {moved:+.2f} {unit}{mark}')
             results.append((duty, moved))
-            if moved < STALL_M:
+            if moved < stall:
                 break
             duty -= args.step
     except KeyboardInterrupt:
@@ -196,18 +266,19 @@ def main():
 
     if args.dry_run:
         return
-    moving = [d for d, m in results if m >= STALL_M]
+    moving = [d for d, m in results if m >= stall]
     if not moving:
         print('No duty moved the robot: check the motor battery and the L298N power switch.')
         return
     lowest = min(moving)
-    stalled = [d for d, m in results if m < STALL_M]
+    stalled = [d for d, m in results if m < stall]
     if not stalled:
         print(f'Still moving at {lowest:.0f}%, and no stall found yet, so no recommendation. '
               f'Run again with --start {lowest - args.step:.0f} to go lower.')
         return
     recommend = min(100.0, lowest + 5.0)
-    key = 'carpet_min_duty' if surface == 'carpet' else 'hard_floor_min_duty'
+    key = ('carpet' if surface == 'carpet' else 'hard_floor') + (
+        '_spin_min_duty' if args.turn else '_min_duty')
     print(f'Lowest duty that moved the robot: {lowest:.0f}%. Recommended {key}: '
           f'{recommend:.0f} (5 above, for a margin).')
 

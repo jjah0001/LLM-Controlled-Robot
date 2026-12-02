@@ -28,12 +28,20 @@ from std_msgs.msg import String
 import RPi.GPIO as GPIO
 
 from motor_driver.kinematics import (
-    SURFACES, DutySlew, StartKick, duty_range, fraction_to_duty, twist_to_wheels)
+    SURFACES, DutySlew, StartKick, command_min_duty, duty_range, fraction_to_duty,
+    twist_to_wheels)
 
 # BCM pins. Motor A = left, motor B = right.
 IN1, IN2, ENA = 17, 22, 18
 IN3, IN4, ENB = 23, 24, 19
 PINS = (IN1, IN2, IN3, IN4, ENA, ENB)
+
+
+def check_duty(value):
+    value = float(value)
+    if not 0.0 <= value <= 100.0:
+        raise ValueError('duty values must be between 0 and 100 %')
+    return value
 
 
 def check_kick(kick_duty, kick_s):
@@ -55,6 +63,9 @@ class MotorDriver(Node):
         p('hard_floor_min_duty', 60.0)      # % duty where wheels just turn on a hard floor
         p('carpet_min_duty', 80.0)          # carpet needs more power to get moving
         p('min_duty', -1.0)                 # >= 0 overrides the surface preset
+        # Turning on the spot drags the wheels sideways, so it needs more power than driving.
+        p('hard_floor_spin_min_duty', 60.0)
+        p('carpet_spin_min_duty', 80.0)
         p('max_duty', 100.0)
         p('deadband', 0.02)
         p('kick_duty', 100.0)               # % duty for a short burst when a wheel starts
@@ -72,6 +83,8 @@ class MotorDriver(Node):
         self.presets = {'hard_floor': float(g('hard_floor_min_duty')),
                         'carpet': float(g('carpet_min_duty'))}
         self.min_override = float(g('min_duty'))
+        self.spin_presets = {'hard_floor': check_duty(g('hard_floor_spin_min_duty')),
+                             'carpet': check_duty(g('carpet_spin_min_duty'))}
         self.min_duty, self.max_duty = duty_range(
             self.surface, self.presets, self.min_override, g('max_duty'))
         self.deadband = float(g('deadband'))
@@ -113,6 +126,7 @@ class MotorDriver(Node):
         """Validate and apply live changes to the surface / duty parameters."""
         surface, presets = self.surface, dict(self.presets)
         override, max_duty = self.min_override, self.max_duty
+        spin_presets = dict(self.spin_presets)
         kick_duty, kick_s = self.kick_duty, self.kick_s
         for prm in params:
             if prm.name == 'surface':
@@ -121,6 +135,11 @@ class MotorDriver(Node):
                 presets['hard_floor'] = float(prm.value)
             elif prm.name == 'carpet_min_duty':
                 presets['carpet'] = float(prm.value)
+            elif prm.name in ('hard_floor_spin_min_duty', 'carpet_spin_min_duty'):
+                try:
+                    spin_presets[prm.name[:-len('_spin_min_duty')]] = check_duty(prm.value)
+                except ValueError as e:
+                    return SetParametersResult(successful=False, reason=str(e))
             elif prm.name == 'min_duty':
                 override = float(prm.value)
             elif prm.name == 'max_duty':
@@ -134,9 +153,11 @@ class MotorDriver(Node):
             kick_duty, kick_s = check_kick(kick_duty, kick_s)
         except (TypeError, ValueError) as e:
             return SetParametersResult(successful=False, reason=str(e))
-        changed = ((surface, min_d, max_d, kick_duty, kick_s)
-                   != (self.surface, self.min_duty, self.max_duty, self.kick_duty, self.kick_s))
+        changed = ((surface, min_d, max_d, kick_duty, kick_s, spin_presets)
+                   != (self.surface, self.min_duty, self.max_duty, self.kick_duty, self.kick_s,
+                       self.spin_presets))
         self.surface, self.presets, self.min_override = surface, presets, override
+        self.spin_presets = spin_presets
         self.min_duty, self.max_duty = min_d, max_d
         self.kick_duty, self.kick_s = kick_duty, kick_s
         if changed:
@@ -157,11 +178,13 @@ class MotorDriver(Node):
     def _publish_power(self):
         self.get_logger().info(
             f'Motor power: surface={self.surface}, duty {self.min_duty:.0f}-{self.max_duty:.0f}%'
-            + (' (min_duty override)' if self.min_override >= 0 else '')
+            + (' (min_duty override)' if self.min_override >= 0 else
+               f', turning on the spot from {self.spin_min_duty():.0f}%')
             + (f', start kick {self.kick_duty:.0f}% for {self.kick_s:.2f}s'
                if self.kick_s > 0 else ''))
         self._power_pub.publish(String(data=json.dumps({
             'surface': self.surface, 'min_duty': self.min_duty, 'max_duty': self.max_duty,
+            'spin_min_duty': self.spin_min_duty(),
             'override': self.min_override >= 0, 'kick_s': self.kick_s})))
 
     def _cmd_cb(self, msg: Twist):
@@ -170,15 +193,22 @@ class MotorDriver(Node):
         self._wheels = (left * self.inv_l, right * self.inv_r)
         self._drive(*self._wheels)
 
+    def spin_min_duty(self):
+        """Minimum duty when turning on the spot (an explicit min_duty override wins)."""
+        if self.min_override >= 0:
+            return self.min_override
+        return self.spin_presets[self.surface]
+
     def _drive(self, left, right):
         # Forward = IN2 high on the left motor and IN3 high on the right (as wired).
         now = time.monotonic()
-        self._set(self.pwm_a, IN2, IN1, left, self._kick_a, self._slew_a, now)
-        self._set(self.pwm_b, IN3, IN4, right, self._kick_b, self._slew_b, now)
+        lo = command_min_duty(left, right, self.min_duty, self.spin_min_duty(), self.max_duty)
+        self._set(self.pwm_a, IN2, IN1, left, self._kick_a, self._slew_a, now, lo)
+        self._set(self.pwm_b, IN3, IN4, right, self._kick_b, self._slew_b, now, lo)
         self._stopped = left == 0.0 and right == 0.0
 
-    def _set(self, pwm, pin_fwd, pin_rev, fraction, kick, slew, now):
-        duty = fraction_to_duty(fraction, self.min_duty, self.max_duty, self.deadband)
+    def _set(self, pwm, pin_fwd, pin_rev, fraction, kick, slew, now, min_duty):
+        duty = fraction_to_duty(fraction, min_duty, self.max_duty, self.deadband)
         duty = slew.apply(duty, fraction, now, self.duty_rise)
         duty = kick.apply(duty, fraction, now, self.kick_duty, self.kick_s)
         if duty == 0.0:

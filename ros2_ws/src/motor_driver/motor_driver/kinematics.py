@@ -20,6 +20,22 @@ def fraction_to_duty(fraction, min_duty, max_duty, deadband):
 SURFACES = ('hard_floor', 'carpet')
 
 
+def is_spin(left, right):
+    """True when the two sides turn opposite ways: turning on the spot."""
+    return left * right < 0.0
+
+
+def command_min_duty(left, right, min_duty, spin_min_duty, max_duty):
+    """The minimum duty for this wheel command.
+
+    Turning on the spot drags the wheels sideways (skid steering), so it needs more power
+    than driving or curving: a spin uses at least ``spin_min_duty``, capped at ``max_duty``.
+    """
+    if is_spin(left, right):
+        return min(max_duty, max(min_duty, spin_min_duty))
+    return min_duty
+
+
 def duty_range(surface, presets, min_override, max_duty):
     """Resolve the (min_duty, max_duty) pair for a floor surface.
 

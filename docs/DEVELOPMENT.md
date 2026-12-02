@@ -208,8 +208,12 @@ Most important on a new robot:
 - Motor start kick: `kick_s` > 0 gives a `kick_duty` burst when a wheel starts or reverses
   (`kinematics.StartKick`, applied after the slew limit). The watchdog re-applies the last
   command every 0.1 s so it ends on time.
-- Motor power: `motor_driver_node` validates live parameter changes (`surface`,
-  `*_min_duty`, `min_duty`, `max_duty`) and publishes the active setting latched on
+- Motor power: turning on the spot (the two sides in opposite directions,
+  `kinematics.is_spin`) uses at least `*_spin_min_duty`, because skid steering scrubs the
+  wheels sideways; driving and curving use `*_min_duty` (`kinematics.command_min_duty`). An
+  explicit `min_duty` override applies to both. `tools/find_min_duty.py` measures both with the
+  robot's own sensors. `motor_driver_node` validates live parameter changes (`surface`,
+  `*_min_duty`, `*_spin_min_duty`, `min_duty`, `max_duty`) and publishes the active setting latched on
   `/motor_driver/power`. Ratangga can request a surface via the decision's `floor` field, which
   the agent publishes on `/motor_driver/surface`.
 - Claude API: Python `anthropic` SDK, structured outputs, `fallbacks: "default"` with the
