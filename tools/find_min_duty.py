@@ -33,9 +33,10 @@ from rcl_interfaces.srv import GetParameters, SetParametersAtomically
 from rclpy.node import Node
 from std_msgs.msg import String
 
-BURST_S = 0.8            # forward (then backward) drive at each duty step
+BURST_S = 0.4            # forward drive at each duty step
+RETURN_MAX_S = 2.0       # back up until the front is where it started, for at most this long
 SETTLE_S = 1.2           # wait for the robot to stop, then measure
-MIN_START_M = 1.4        # front clearance needed before a forward burst
+MIN_START_M = 1.2        # front clearance needed before a forward burst
 ABORT_FRONT_M = 0.9      # stop a burst if the front gets this close
 STALL_M = 0.03           # moved less than this: the wheels stalled
 
@@ -88,7 +89,8 @@ class DutyProbe(Node):
         if not result.successful:
             raise RuntimeError(f'motor_driver refused duty {min_duty}-{max_duty}: {result.reason}')
 
-    def drive(self, linear, seconds, reason):
+    def drive(self, linear, seconds, reason, back_to=None):
+        """Drive for ``seconds``; backing up, stop early once the front reaches ``back_to``."""
         msg = String(data=json.dumps({'linear': linear, 'angular': 0.0, 'turn_deg': 0.0,
                                       'distance_m': 0.0, 'duration_s': 0.5, 'reason': reason}))
         end = time.monotonic() + seconds
@@ -97,6 +99,8 @@ class DutyProbe(Node):
             self.spin_for(0.1)
             front = self.front()
             if linear > 0 and front is not None and front < ABORT_FRONT_M:
+                break
+            if back_to is not None and front is not None and front >= back_to:
                 break
         self.stop()
 
@@ -137,7 +141,8 @@ class DutyProbe(Node):
         self.spin_for(SETTLE_S)
         f1 = self.still_front()
         moved = None if f1 is None else f0 - f1
-        self.drive(-0.3, BURST_S, f'duty probe {duty:.0f}% back')
+        # Back up to where it started (it coasts a little, so aim 3 cm short).
+        self.drive(-0.3, RETURN_MAX_S, f'duty probe {duty:.0f}% back', back_to=f0 - 0.03)
         self.spin_for(SETTLE_S)
         return moved
 
@@ -198,7 +203,9 @@ def main():
     lowest = min(moving)
     stalled = [d for d, m in results if m < STALL_M]
     if not stalled:
-        print(f'Still moving at {lowest:.0f}%: run again with --start {lowest:.0f} to go lower.')
+        print(f'Still moving at {lowest:.0f}%, and no stall found yet, so no recommendation. '
+              f'Run again with --start {lowest - args.step:.0f} to go lower.')
+        return
     recommend = min(100.0, lowest + 5.0)
     key = 'carpet_min_duty' if surface == 'carpet' else 'hard_floor_min_duty'
     print(f'Lowest duty that moved the robot: {lowest:.0f}%. Recommended {key}: '
