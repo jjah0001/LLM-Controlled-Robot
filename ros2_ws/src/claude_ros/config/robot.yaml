@@ -18,8 +18,10 @@ motion_controller:
     lidar_reverse: false          # true if left/right come out swapped
     lidar_self_filter_m: 0.05     # ignore returns from the robot's own body
     # Parts of Ratangga that the LiDAR sees, as from_deg, to_deg, max_m (repeat for more).
-    # Something on the body reads 0.10 m at -178..-170 deg (behind, slightly right) everywhere.
-    lidar_self_mask: [-180.0, -168.0, 0.12]
+    # Parts of the body behind the LiDAR read 0.09-0.11 m at -178..-168 deg and 0.13-0.15 m
+    # at 177..-179 deg (measured standing still, 2026-12-02). Unmasked, they read as an
+    # obstacle 4 cm behind the bumper and block every reverse.
+    lidar_self_mask: [176.0, -166.0, 0.17]
     lidar_to_front_m: 0.10        # LiDAR centre -> front bumper
     lidar_to_rear_m: 0.10         # LiDAR centre -> rear bumper
     robot_half_width_m: 0.10
@@ -31,8 +33,8 @@ motion_controller:
     accel_linear: 0.35            # m/s^2
     decel_linear: 0.8             # m/s^2
     accel_angular: 2.5            # rad/s^2
-    stop_distance: 0.20           # m clearance: stop travelling toward the obstacle
-    slow_distance: 0.70           # m clearance: start slowing down
+    stop_distance: 0.30           # m clearance: stop travelling toward the obstacle
+    slow_distance: 1.00           # m clearance: start slowing down
     hard_stop_distance: 0.10      # m clearance: immediate stop, bypasses ramping
     avoid_distance: 0.15          # m side gap where wall-avoidance steering starts
     avoid_gain: 0.6               # rad/s of steering at zero gap, full speed

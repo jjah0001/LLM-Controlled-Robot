@@ -192,6 +192,9 @@ class MotionController(Node):
         self._stalled_t = -math.inf
         self._front_log = collections.deque()     # (time, LiDAR front clearance) per scan
         self._closing = None                      # measured approach speed ahead (m/s)
+        # The same from the ultrasonic, which alone sees furniture below the LiDAR's plane.
+        self._us_log = collections.deque()
+        self._us_closing = None
 
         self.create_subscription(LaserScan, '/scan', self._scan_cb, qos_profile_sensor_data)
         self.create_subscription(Range, 'ultrasonic/range', self._range_cb, 10)
@@ -289,17 +292,20 @@ class MotionController(Node):
 
     def _update_closing(self, now: float, front):
         """Measure how fast the gap ahead is really shrinking, whatever the motors were told."""
-        log = self._front_log
-        if log and (front is None or now - log[-1][0] > self.scan_timeout or abs(
+        self._closing = self._track_closing(self._front_log, now, front, self.scan_timeout)
+
+    @staticmethod
+    def _track_closing(log, now: float, front, timeout: float):
+        """Add one clearance sample to ``log`` and return the approach speed (m/s) or None."""
+        if log and (front is None or now - log[-1][0] > timeout or abs(
                 log[-1][1] - front) > MAX_CLOSING_MPS * (now - log[-1][0])):
-            log.clear()             # nothing ahead, a gap in the scans, or a new object
+            log.clear()             # nothing ahead, a gap in the readings, or a new object
         if front is None:
-            self._closing = None
-            return
+            return None
         log.append((now, front))
         while now - log[0][0] > CLOSING_WINDOW_S:
             log.popleft()
-        self._closing = closing_speed(log)
+        return closing_speed(log)
 
     def _measure_drive(self, goal: Goal, ang, rng, profile, cmd_rot: float, cmd_lin: float):
         """Distance and heading on a fixed drive, both matched against the drive's first scan."""
@@ -331,6 +337,9 @@ class MotionController(Node):
         else:
             return
         self._us_t = time.monotonic()
+        self._us_closing = self._track_closing(
+            self._us_log, self._us_t, self._us if math.isfinite(self._us) else None,
+            self.us_timeout)
 
     def _cliff_cb(self, msg: String):
         try:
@@ -587,7 +596,13 @@ class MotionController(Node):
             front=front, rear=lidar_rear, side_left=side_l, side_right=side_r,
             front_known=scan_ok or us_ok, rear_known=scan_ok,
             cliff_front=cliff_front, cliff_rear=cliff_rear, cliff_known=cliff_known,
-            front_closing=self._closing if scan_ok else None)
+            front_closing=self._front_closing(scan_ok, us_ok))
+
+    def _front_closing(self, scan_ok: bool, us_ok: bool):
+        """The faster of the LiDAR and ultrasonic approach speeds; None if neither knows."""
+        speeds = [s for s, ok in ((self._closing, scan_ok), (self._us_closing, us_ok))
+                  if ok and s is not None]
+        return max(speeds) if speeds else None
 
     # ── Control loop ──────────────────────────────────────────────────────────
 
