@@ -651,6 +651,14 @@ Carpet needs more power than a hard floor, so there are two presets:
 | `max_duty` | `100` | Duty % at full speed (lower it to cap power) |
 | `kick_duty` | `100` | Duty % for a short burst when a wheel starts or reverses |
 | `kick_s` | `0` (off) | Length of that burst in seconds. On carpet try `0.15`-`0.3` |
+| `duty_rise_per_s` | `200` | How fast a wheel's duty may rise, in % per second, so starts are gentle (`0` = no limit). Slowing down and stopping are never delayed |
+| `brake_on_stop` | `true` | Brake the wheels when stopped instead of letting them coast on |
+
+Every movement, however slow, gets at least `min_duty`, so **a `min_duty` set too high makes
+the robot fast everywhere**: the safety layer asks it to creep near a wall, but the motors
+still get 60-80 % power. The safety layer measures how fast the robot really closes on the
+obstacle ahead with the LiDAR and brakes in time, but driving stays smoother when `min_duty`
+is no higher than it needs to be (see "Finding your numbers" below).
 
 The **start kick** helps on carpet because a wheel needs more power to start turning than to
 keep turning. With a kick, `min_duty` can stay lower, so slow driving stays smooth.
