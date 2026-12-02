@@ -42,6 +42,13 @@ DECISION_SCHEMA = {
             'type': 'number',
             'description': 'How long to keep this motion if no newer decision arrives.',
         },
+        'stop_distance_m': {
+            'type': 'number',
+            'description': 'How close the safety layer lets you get to an obstacle ahead (or '
+                           'behind, when reversing) before it stops you, 0.15 to 0.6 m. '
+                           'Smaller to slip slowly through doorways and tight gaps, larger in '
+                           'open space, near people and near drops. 0 = the default.',
+        },
         'reason': {
             'type': 'string',
             'description': 'One short sentence explaining the choice.',
@@ -60,8 +67,8 @@ DECISION_SCHEMA = {
             'description': 'Switch motor power for this floor type, or empty to keep it.',
         },
     },
-    'required': ['linear', 'angular', 'turn_deg', 'distance_m', 'duration_s', 'reason', 'say',
-                 'note', 'floor'],
+    'required': ['linear', 'angular', 'turn_deg', 'distance_m', 'duration_s', 'stop_distance_m',
+                 'reason', 'say', 'note', 'floor'],
     'additionalProperties': False,
 }
 
@@ -84,6 +91,10 @@ DRIVE_PACE_MIN = 0.2
 MAX_DRIVE_M = 2.0
 MAX_REVERSE_M = 1.0
 MIN_DRIVE_M = 0.02
+# Claude chooses how close the safety layer lets it get, within these bounds (m). The
+# speed-aware emergency stop in control.step still applies whatever it picks.
+STOP_DISTANCE_MIN = 0.15
+STOP_DISTANCE_MAX = 0.60
 
 
 def normalise(data: dict, min_duration: float, max_duration: float) -> dict:
@@ -106,6 +117,8 @@ def normalise(data: dict, min_duration: float, max_duration: float) -> dict:
     elif distance:
         pace = max(DRIVE_PACE_MIN, abs(linear)) if linear else DRIVE_PACE_DEFAULT
         linear, angular = math.copysign(pace, distance), 0.0
+    stop = _finite(data.get('stop_distance_m'))
+    stop = 0.0 if stop <= 0.0 else max(STOP_DISTANCE_MIN, min(STOP_DISTANCE_MAX, stop))
     return {
         'linear': linear,
         'angular': angular,
@@ -113,8 +126,26 @@ def normalise(data: dict, min_duration: float, max_duration: float) -> dict:
         'distance_m': distance,
         'duration_s': max(min_duration, min(max_duration,
                                             _finite(data.get('duration_s'), min_duration))),
+        'stop_distance_m': stop,
         'reason': str(data.get('reason', ''))[:200],
     }
+
+
+def hold_until_next(decision: dict, next_decision_s: float, max_duration: float) -> dict:
+    """Make open-ended motion last until the next decision is due, so it doesn't stop between.
+
+    Decisions arrive seconds apart, and a hold that runs out first stops the robot until the
+    next one: stop-start driving. Fixed turns and distances stop by themselves, and a stop
+    needs no hold, so only open-ended motion is stretched, and never past max_duration. The
+    safety layer still slows and stops the robot for obstacles meanwhile.
+    """
+    moving = decision['linear'] or decision['angular']
+    if not moving or decision['turn_deg'] or decision['distance_m']:
+        return decision
+    want = min(max_duration, next_decision_s + 1.0)
+    if decision['duration_s'] >= want:
+        return decision
+    return {**decision, 'duration_s': want}
 
 
 def extras(data: dict) -> tuple:
@@ -126,7 +157,7 @@ def extras(data: dict) -> tuple:
 
 def stop_intent(reason: str) -> dict:
     return {'linear': 0.0, 'angular': 0.0, 'turn_deg': 0.0, 'distance_m': 0.0,
-            'duration_s': 0.5, 'reason': reason}
+            'duration_s': 0.5, 'stop_distance_m': 0.0, 'reason': reason}
 
 
 def encode(intent: dict) -> str:

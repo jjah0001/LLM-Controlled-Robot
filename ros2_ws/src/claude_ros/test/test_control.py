@@ -173,3 +173,15 @@ def test_emergency_stop_allows_for_the_real_speed():
 def test_stopping_distance_grows_with_speed():
     assert c.stopping_distance(0.0, LIM) == 0.0
     assert c.stopping_distance(0.5, LIM) > 2 * c.stopping_distance(0.25, LIM)
+
+
+def test_intent_chooses_its_own_stop_distance():
+    tight = c.Perception(front=0.22, front_known=True)
+    default, _ = _run(c.Intent(linear=1.0, expires_at=100.0), tight, 2.0)
+    assert default.linear == 0.0 and 'blocked_front' in default.flags   # 0.22 < 0.25 default
+    doorway, _ = _run(c.Intent(linear=1.0, expires_at=100.0, stop_distance=0.15), tight, 2.0)
+    assert doorway.linear > 0.0                                          # may creep on
+    lim = c.limits_for(c.Intent(stop_distance=0.5), LIM)
+    assert lim.stop_distance == 0.5
+    assert abs(lim.slow_distance - lim.stop_distance
+               - (LIM.slow_distance - LIM.stop_distance)) < 1e-9        # same slow-down span

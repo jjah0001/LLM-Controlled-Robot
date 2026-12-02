@@ -167,6 +167,7 @@ class MotionController(Node):
         self._cliff_t = -math.inf
         self._surface = 'hard_floor'      # until /motor_driver/power says otherwise
         self._intent = control.Intent()
+        self._stop_choice = 0.0           # stop distance Claude chose last (0 = default)
         self._state = control.ControllerState()
         self._world = {}
         self._last_tick = time.monotonic()
@@ -375,6 +376,7 @@ class MotionController(Node):
         now = time.monotonic()
         if self._goal is not None:
             self._end_goal('replaced')
+        self._stop_choice = d['stop_distance_m']    # Claude's stop distance, for every move
         turn = math.radians(d['turn_deg'])
         fresh = self._profile is not None and now - self._profile_t <= self.scan_timeout
         if turn:
@@ -392,7 +394,8 @@ class MotionController(Node):
         else:
             self._begin_intent(control.Intent(
                 linear=d['linear'], angular=d['angular'],
-                expires_at=now + d['duration_s'], reason=d['reason']))
+                expires_at=now + d['duration_s'], stop_distance=self._stop_choice,
+                reason=d['reason']))
 
     # ── Goals: fixed turns and distances ──────────────────────────────────────
 
@@ -415,13 +418,15 @@ class MotionController(Node):
             rate = pace * self._limits().max_angular * max(0.3, min(1.0, cal.turn_scale))
             duration = min(self.max_turn, max(duration, 2.0 * abs(command) / rate + 1.0))
             intent = control.Intent(angular=math.copysign(pace, command), turn=command,
-                                    expires_at=now + duration, reason=goal.reason)
+                                    expires_at=now + duration, stop_distance=self._stop_choice,
+                                    reason=goal.reason)
         else:
             command = cal_mod.plan(remaining, cal.drive_lead, 1.5 * self.limits.drive_tolerance)
             speed = pace * self.limits.max_linear * max(0.3, min(1.0, cal.drive_scale))
             duration = min(self.max_turn, max(duration, 2.0 * abs(command) / speed + 1.5))
             intent = control.Intent(linear=math.copysign(pace, command), distance=command,
-                                    expires_at=now + duration, reason=goal.reason)
+                                    expires_at=now + duration, stop_distance=self._stop_choice,
+                                    reason=goal.reason)
         goal.command, goal.stopped_t, goal.blocked, goal.predicted = command, 0.0, False, 0.0
         goal.move_start = self._progress(goal)
         self._begin_intent(intent)
@@ -692,7 +697,8 @@ class MotionController(Node):
         }
         summary['limits'] = {'max_linear_mps': self.limits.max_linear,
                              'max_angular_radps': self.limits.max_angular,
-                             'stop_distance_m': self.limits.stop_distance}
+                             'stop_distance_m': control.limits_for(
+                                 self._intent, self.limits).stop_distance}
         self._summary_pub.publish(String(data=json.dumps(summary)))
 
     def stop(self):

@@ -83,9 +83,18 @@ you are not doing a fixed turn: driving, curving (linear with angular) or stoppi
 backward) and leave turn_deg 0. The controller drives at about |linear| (0.4 if you give 0), \
 holds its heading, slows near the end and stops by itself on the spot, and you decide again \
 once it has finished. Use 0 for open-ended driving with linear and angular.
-- duration_s: how long to hold this motion if no newer decision arrives. The next decision \
-usually arrives within {period:.0f}-{horizon:.0f} s, so about {horizon:.0f} s keeps motion \
-continuous; use less for tentative moves.
+- duration_s: how long to hold this motion if no newer decision arrives. \
+expected_next_decision_s says when your next decision is really due (thinking time \
+included); the software holds open-ended driving at least that long, so you keep moving \
+between decisions instead of stopping and starting. To be tentative, drive slower, not \
+shorter.
+- stop_distance_m: how close the safety layer lets you get to an obstacle in your path \
+(ahead, or behind when reversing) before it stops you, 0.15-0.6 m; 0 = the default \
+(limits.stop_distance_m shows the one in force). You know the scene, so choose it every \
+decision: about 0.15-0.2 m to slip slowly through a doorway or a tight gap you have lined \
+up with, 0.3 m for ordinary driving, 0.4-0.6 m in open space at speed, near people, pets, \
+glass, or anywhere near stairs or a drop. The safety layer begins slowing about 0.7 m \
+before it and still brakes early if you are moving faster than asked.
 - reason: one short sentence, for the logs.
 - say: words to speak to people nearby, or "" (most of the time).
 - note: a new fact worth remembering for later, or "". Don't repeat notes you already have.
@@ -93,9 +102,18 @@ continuous; use less for tentative moves.
 motor_power shows the current mode.
 
 The motion controller ramps speed, slows near obstacles and stops on its own, so you choose \
-direction and pace, not low-level safety. If front_clearance_m is under about 0.4 m or the \
-front is blocked, turn in place (turn_deg) toward the most open sector rather than pushing \
-forward. Reverse only when boxed in. If the sensors or image look unreliable, go slowly or stop.
+direction and pace, not low-level safety. If front_clearance_m is within about 0.1 m of your \
+stop distance or the front is blocked, turn in place (turn_deg) toward the most open sector \
+rather than pushing forward. Reverse only when boxed in. If the sensors or image look \
+unreliable, go slowly or stop.
+
+Smooth driving: move like a careful driver, not in stop-start hops. Every fixed distance \
+ends in a full stop and a pause while you decide again, so for ordinary travel cruise with \
+open-ended linear and angular and steer a little each decision: curve gently toward where \
+you want to go, ease off (smaller linear) as space gets tight, and keep going. Keep angular \
+small while driving (about 0.3 or less, less on carpet, where you turn faster than asked). \
+Use distance_m only to position precisely (lining up with a doorway, stopping at a spot), \
+and turn_deg only when you must face a new direction.
 
 Hitting targets: your motors have no encoders and behave differently on every floor, so \
 never time a move ("full speed for 2 s") to cover an angle or a distance. Give the target \
@@ -207,7 +225,7 @@ class ClaudeAgentNode(Node):
             self.get_logger().warn('CLAUDE.md not found: using a minimal built-in identity. '
                                    'Set persona_file or build with --symlink-install.')
         self.system_prompt = identity.strip() + '\n\n' + OPERATING_RULES.format(
-            period=self.period, horizon=self.period * 2.0, mission=g('mission').value)
+            period=self.period, mission=g('mission').value)
 
         self.memory = NoteStore(g('memory_file').value, int(g('memory_max_notes').value))
         self.memory_recall = int(g('memory_recall').value)
@@ -229,6 +247,10 @@ class ClaudeAgentNode(Node):
         self._goal_done_t = 0.0
         self._consecutive_turns = 0
         self.settle_s = 0.2             # pause after a goal before taking the next image
+        # Seconds between decisions while cruising (Claude's thinking time included), so
+        # open-ended motion can be held until the next one instead of stopping in between.
+        self._cycle_s = 2.0 * self.period
+        self._cruise_t = 0.0            # when the last open-ended decision was published
 
         # Reliable, newest frame only: a ~1 MB frame is split into many UDP fragments, and
         # under load a best-effort reader loses one of them in nearly every frame.
@@ -333,6 +355,7 @@ class ClaudeAgentNode(Node):
             'camera': 'attached' if b64 else 'unavailable',
             'recent_decisions_oldest_first': list(self._history),
             'consecutive_fixed_turns': self._consecutive_turns,
+            'expected_next_decision_s': round(self._cycle_s, 1),
             'memory_notes': self.memory.recent(self.memory_recall),
         }
         content.append({'type': 'text', 'text': json.dumps(state)})
@@ -361,9 +384,18 @@ class ClaudeAgentNode(Node):
             self._publish(intent_mod.stop_intent('unparseable decision'))
             return
 
+        decision = intent_mod.hold_until_next(decision, self._cycle_s, self.max_dur)
         self._publish(decision)
+        published = time.monotonic()
         if decision['turn_deg'] or decision['distance_m']:
-            self._goal_sent_t = time.monotonic()
+            self._goal_sent_t = published
+            self._cruise_t = 0.0
+        else:
+            # Learn the real time between open-ended decisions (fixed moves wait on purpose).
+            if self._cruise_t:
+                gap = min(published - self._cruise_t, self.max_dur)
+                self._cycle_s = 0.7 * self._cycle_s + 0.3 * gap
+            self._cruise_t = published
         self._consecutive_turns = self._consecutive_turns + 1 if decision['turn_deg'] else 0
         floor = raw.get('floor') if isinstance(raw, dict) else None
         current = (self._motor_power or {}).get('surface')
@@ -381,7 +413,7 @@ class ClaudeAgentNode(Node):
             except OSError as e:
                 self.get_logger().warn(f'Could not save note to {self.memory.path}: {e}')
         entry = {k: decision[k] for k in ('linear', 'angular', 'turn_deg', 'distance_m',
-                                          'reason')}
+                                          'stop_distance_m', 'reason')}
         entry['front_clearance_m_at_decision'] = summary.get('front_clearance_m')
         entry['heading_deg_at_decision'] = (summary.get('heading') or {}).get('heading_deg')
         self._history.append(entry)
@@ -392,6 +424,8 @@ class ClaudeAgentNode(Node):
         else:
             motion = (f'lin={decision["linear"]:+.2f} ang={decision["angular"]:+.2f} '
                       f'for {decision["duration_s"]:.1f}s')
+        if decision['stop_distance_m']:
+            motion += f' stop@{decision["stop_distance_m"]:.2f}m'
         self.get_logger().info(f'[{latency:.1f}s] {motion} | {decision["reason"]}')
 
     def _call_claude(self, content):

@@ -39,7 +39,7 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
 ```
 
 - **Decision** (`claude_ros/intent.py`): `{"linear": -1..1, "angular": -1..1, "turn_deg",
-  "distance_m", "duration_s", "reason", "say", "note", "floor"}`. Motion values are fractions of the
+  "distance_m", "duration_s", "stop_distance_m", "reason", "say", "note", "floor"}`. Motion values are fractions of the
   controller's `max_linear` / `max_angular` (`angular > 0` = turn left) and go to
   `/claude/intent`; `say` goes to
   `/claude/say`; `note` is saved to memory. Claude's reply is constrained to this schema with
@@ -51,7 +51,13 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
   (`~/.ros/robot_memory/notes.jsonl`) and the latest `memory_recall` notes go into every request.
   Delete that file to make the robot forget.
 - An intent holds for `duration_s`, so motion continues between decisions. When it expires
-  (API down, slow, refused) the controller ramps smoothly to a stop.
+  (API down, slow, refused) the controller ramps smoothly to a stop. The agent measures the
+  real time between open-ended decisions (`expected_next_decision_s` in Claude's input) and
+  `intent.hold_until_next` stretches open-ended motion to cover it, so the robot doesn't
+  stop between decisions.
+- `stop_distance_m` (0.15-0.6 m, 0 = `stop_distance` from `robot.yaml`) is Claude's choice of
+  how close the safety layer lets it get, per decision; `control.limits_for` moves the
+  slow-down zone with it. The speed-aware emergency stop applies whatever it chooses.
 - A non-zero `turn_deg` (-180..180) is a fixed turn: in place, at `|angular|` (default 0.5).
   A non-zero `distance_m` (-1..2) is a fixed distance: straight, at `|linear|` (default 0.4),
   holding the heading it started on (`heading_hold_gain`). Both are **goals**: they slow near

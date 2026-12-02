@@ -33,7 +33,9 @@ motion_controller:
     accel_linear: 0.35            # m/s^2
     decel_linear: 0.8             # m/s^2
     accel_angular: 2.5            # rad/s^2
-    stop_distance: 0.30           # m clearance: stop travelling toward the obstacle
+    stop_distance: 0.30           # m clearance: stop travelling toward the obstacle. Default
+                                  # only: Ratangga picks 0.15-0.6 m per decision
+                                  # (stop_distance_m), keeping the same slow-down span
     slow_distance: 1.00           # m clearance: start slowing down
     hard_stop_distance: 0.10      # m clearance: immediate stop, bypasses ramping
     avoid_distance: 0.15          # m side gap where wall-avoidance steering starts

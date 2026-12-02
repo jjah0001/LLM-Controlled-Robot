@@ -21,6 +21,7 @@ from the LiDAR (Perception.front_closing) whenever it is known, not only the com
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 
@@ -57,7 +58,17 @@ class Intent:
     expires_at: float = 0.0  # monotonic seconds
     turn: float = 0.0       # rad to turn in place, then stop (+ = left); 0 = no fixed turn
     distance: float = 0.0   # m to drive straight, then stop (+ = forward); 0 = no fixed distance
+    stop_distance: float = 0.0  # m: Claude's chosen stop_distance for this intent; 0 = default
     reason: str = ''
+
+
+def limits_for(intent: Intent, limits: ControlLimits) -> ControlLimits:
+    """The limits with the intent's own stop distance, keeping the same slow-down span."""
+    stop = intent.stop_distance
+    if stop <= 0.0 or stop == limits.stop_distance:
+        return limits
+    span = limits.slow_distance - limits.stop_distance
+    return dataclasses.replace(limits, stop_distance=stop, slow_distance=stop + span)
 
 
 @dataclass
@@ -140,6 +151,7 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
          now: float, dt: float) -> ControllerState:
     """Advance the controller one tick and return the new state."""
     flags = []
+    limits = limits_for(intent, limits)
 
     if now >= intent.expires_at:
         v_target = w_target = 0.0

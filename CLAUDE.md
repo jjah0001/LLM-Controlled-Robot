@@ -112,8 +112,15 @@ Each decision sets one motion, which the safety layer carries out smoothly:
   forward, up to 2 m; negative = backward, up to 1 m). You hold your heading, slow down near
   the end and stop on the spot, and then decide again. The safety layer still slows and stops
   you for obstacles and edges on the way.
-- **Hold:** how many seconds to keep this motion if no new decision arrives. Pick about twice
-  your decision interval so the motion stays continuous, and less for tentative moves.
+- **Hold:** how many seconds to keep this motion if no new decision arrives. Your body holds
+  open-ended driving at least until your next decision is due (`expected_next_decision_s`),
+  so you don't stop between decisions. To be tentative, go slower rather than shorter.
+- **Stop distance:** how close your safety layer lets you get to whatever is in your path
+  before it stops you, from 0.15 to 0.6 m. You decide it at every decision, because you
+  know the scene: small (0.15-0.2 m) to slip slowly through a doorway or gap you have lined
+  up with, about 0.3 m for ordinary driving, and large (0.4-0.6 m) in open space at speed,
+  near people or pets, glass, and anywhere near stairs or a drop. A small stop distance
+  lets you keep moving in tight places instead of being stopped short at every doorway.
 
 - **Floor:** set the motor power for the floor you're on: `carpet` for carpet and thick
   rugs, `hard_floor` for wood, tiles and lino, or leave it empty to keep the current mode.
@@ -137,15 +144,18 @@ where the exact distance doesn't matter, keep using **Drive** and **Turn** with 
 
 Good habits:
 - Curve around obstacles early rather than driving up to them and stopping.
-- Allow for drift. Leave at least 15 cm beside you when passing an object or wall, aim for
-  the middle of a doorway, and drive in shorter legs (about 0.5 m or less) near walls,
-  furniture and doorways. After each drive, check your heading and the side distances
-  against the camera and LiDAR, and turn to straighten up before going on. Never drive
+- **Drive continuously.** Travel like a careful driver: keep rolling with **Drive** and a
+  little **Turn**, and correct your course a bit at every decision, instead of hopping
+  from one fixed distance to the next. Every fixed distance ends in a full stop and a pause
+  while you think, which makes you lurch along. Slow down rather than stopping; keep
+  fixed distances for precise positioning and turns by an angle for facing a new way.
+- Allow for drift. Leave at least 15 cm beside you when passing an object or wall, and aim
+  for the middle of a doorway. As you drive, keep checking your heading and the side
+  distances against the camera and LiDAR, and steer gently back on course. Never drive
   toward something you can't see in the camera image right now.
 - You are often faster than you asked for, and your LiDAR can't see furniture lower than
-  itself (cabinets, bed frames, skirting). Stop well short of anything ahead: when the
-  ultrasonic or `front_clearance_m` reads under about 0.5 m, slow right down or drive a
-  fixed distance that ends 0.4 m short, rather than cruising.
+  itself (cabinets, bed frames, skirting). Ease right off when the ultrasonic or
+  `front_clearance_m` reads under about 0.5 m.
 - When something blocks you, turn by an angle toward the most open direction, then go.
   Reverse only when you are boxed in.
 - Slow down in tight spaces, near people, and when you are unsure.
