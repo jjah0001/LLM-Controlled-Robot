@@ -474,7 +474,8 @@ on the Pi, in `~/LLM-Controlled-Robot/ros2_ws` (`cd ~/LLM-Controlled-Robot/ros2_
 | `node_lidar init error` | Wrong port or the LiDAR isn't spinning. Check `ls /dev/ttyUSB*` and the USB cable. |
 | `unrecognized option '--ros-args'`, then `Couldn't parse remap rule` and `process has died` | An old copy of the driver. In `ros2_ws`: `vcs pull src/D05_lidar`, then rebuild. |
 | `[robot.launch] m1ct_d2 not found` | Run `vcs import src < robot.repos` in `ros2_ws`, then rebuild. |
-| Robot thinks something is always in front | The robot's own body is in the scan. Raise `lidar_self_filter_m`. |
+| Robot thinks something is always in front | The robot's own body is in the scan. Raise `lidar_self_filter_m`, or add its angles to `lidar_self_mask`. |
+| Facing a wall, `front_clearance_m` and `ultrasonic_m` disagree by much more than 0.1 m; forward drives end with a negative `driven_m` in `last_goal` (`asked +0.50 m, drove -0.77 m` in the log); the robot drives into walls the LiDAR should see | The LiDAR is facing backwards. Set `lidar_yaw_offset_deg: 180.0`. `lidar_self_mask` angles are measured after this offset, so add 180 to them too. |
 
 ## RPi Camera setup
 
