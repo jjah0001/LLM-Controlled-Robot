@@ -14,14 +14,17 @@ motion_controller:
     cliff_timeout_s: 0.3
     # LiDAR mounting. Check with: ros2 topic echo /perception/summary
     # (hold a box in front of the robot: lidar_sectors_m.front must drop).
-    lidar_yaw_offset_deg: 0.0     # rotate the scan so 0 deg is straight ahead
+    # Ratangga's LiDAR is mounted with its 0 deg facing backwards: on 2026-12-02 the
+    # forward ultrasonic read 1.68 m while the raw LiDAR read 1.90 m at 180 deg (1.08 m at
+    # 0 deg), and driving forward made the raw-0-deg distance grow.
+    lidar_yaw_offset_deg: 180.0   # rotate the scan so 0 deg is straight ahead
     lidar_reverse: false          # true if left/right come out swapped
     lidar_self_filter_m: 0.05     # ignore returns from the robot's own body
     # Parts of Ratangga that the LiDAR sees, as from_deg, to_deg, max_m (repeat for more).
-    # Parts of the body behind the LiDAR read 0.09-0.11 m at -178..-168 deg and 0.13-0.15 m
-    # at 177..-179 deg (measured standing still, 2026-12-02). Unmasked, they read as an
-    # obstacle 4 cm behind the bumper and block every reverse.
-    lidar_self_mask: [176.0, -166.0, 0.17]
+    # Angles here are in the robot frame (after lidar_yaw_offset_deg). A part of the body
+    # just in front of the LiDAR reads 0.09-0.15 m at -3..+12 deg (measured standing still,
+    # 2026-12-02); unmasked, it reads as an obstacle at the front bumper.
+    lidar_self_mask: [-4.0, 14.0, 0.17]
     lidar_to_front_m: 0.10        # LiDAR centre -> front bumper
     lidar_to_rear_m: 0.10         # LiDAR centre -> rear bumper
     robot_half_width_m: 0.10
