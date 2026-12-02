@@ -684,7 +684,22 @@ Ratangga can also switch the preset itself. If it keeps asking to move but its d
 don't change, it assumes the wheels are stalling and switches to `carpet`. It switches back
 when the camera shows a hard floor again.
 
-**Finding your numbers:** the robot will drive forward slowly, so put it on the floor
+**Finding your numbers automatically:** point the robot at a wall or large piece of furniture
+1.5-3 m ahead, with about 0.8 m clear behind, on the floor you want to measure. Start the robot
+without Claude, in that floor's mode, and run the tool in a second terminal:
+
+```bash
+ros2 launch claude_ros robot.launch.py use_agent:=false use_camera:=false surface:=carpet
+python3 ~/LLM-Controlled-Robot/tools/find_min_duty.py
+```
+
+It lowers the duty step by step, drives a short burst forward and back at each step (through
+the safety layer), measures with the LiDAR and ultrasonic how far the robot really moved, and
+prints the lowest duty that still moves it, with a recommended preset 5 above. Put that into
+`robot.yaml` (`carpet_min_duty`, or `hard_floor_min_duty` after a run with
+`surface:=hard_floor`). Ctrl+C stops it, and the motor settings are put back either way.
+
+**Finding your numbers by hand:** the robot will drive forward slowly, so put it on the floor
 with at least 2 m of open space in front (the safety layer stops it before a wall). Run
 `ros2 launch claude_ros robot.launch.py use_agent:=false`, then in another terminal send a
 slow forward command through the safety layer. It keeps driving until you press **Ctrl+C**
