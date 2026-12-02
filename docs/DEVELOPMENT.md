@@ -194,11 +194,13 @@ Most important on a new robot:
   also ticks straight away when a new edge arrives. Without the sensors, only Claude's camera
   can spot stairs.
 - Real speed: every non-zero wheel command gets at least `min_duty`, so the robot can move
-  several times faster than commanded. The motion controller measures the approach speed ahead
-  from successive LiDAR scans (`motion_controller_node.closing_speed`). `control.step` scales the command down when that exceeds the clearance cap
-  (`overspeed_front`), and the emergency stop fires at `hard_stop_distance` plus
-  `stopping_distance(max(commanded, measured))` (`reaction_time_s`, `brake_decel`). Where the
-  learned `drive_scale` is above 1, the commanded `max_linear` is lowered to match.
+  several times faster than commanded. The motion controller measures the real approach speed
+  from successive readings (`motion_controller_node.closing_speed`): ahead from the LiDAR and
+  the ultrasonic (the faster of the two), behind from the LiDAR. In either direction of travel
+  `control.step` scales the command down when that speed exceeds the clearance cap
+  (`overspeed_front` / `overspeed_rear`), and the emergency stop fires at `hard_stop_distance`
+  plus `stopping_distance(max(commanded, measured))` (`reaction_time_s`, `brake_decel`). Where
+  the learned `drive_scale` is above 1, the commanded `max_linear` is lowered to match.
 - Motor duty: a wheel's duty rises at most `duty_rise_per_s` (`kinematics.DutySlew`), so a
   start no longer steps from 0 to `min_duty` in one tick; falling duty is never delayed. With
   `brake_on_stop`, a stopped wheel is shorted through the L298N (enable high, inputs low)

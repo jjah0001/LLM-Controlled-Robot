@@ -17,7 +17,8 @@ Pipeline each control tick (default 20 Hz):
 
 The motors have no encoders and their PWM never drops below min_duty, so the real speed can be
 several times the commanded one. Steps 2 and 5 therefore also use the approach speed measured
-from the LiDAR (Perception.front_closing) whenever it is known, not only the command.
+from the LiDAR (Perception.front_closing / rear_closing) whenever it is known, not only the
+command, in both directions of travel.
 """
 from __future__ import annotations
 
@@ -83,6 +84,7 @@ class Perception:
     cliff_rear: bool = False         # a cliff sensor sees an edge behind
     cliff_known: bool = True         # False when cliff sensors are enabled but silent
     front_closing: float | None = None  # m/s the gap ahead is really shrinking at (LiDAR)
+    rear_closing: float | None = None   # m/s the gap behind is really shrinking at (LiDAR)
 
 
 @dataclass
@@ -209,6 +211,12 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
         if p.rear_known and cap < -v_target:
             flags.append('blocked_rear' if cap == 0.0 else 'slowing_rear')
         v_target = max(v_target, -cap)
+        # The same speed governor as going forward, on the gap behind.
+        real = p.rear_closing
+        if (v_target < 0.0 and p.rear is not None and real is not None
+                and real > cap + limits.overspeed_margin):
+            v_target = max(v_target, min(0.0, state.linear) * cap / real)
+            flags.append('overspeed_rear')
 
     # Edges: no travel toward a drop, and no travel at all if the cliff sensors are silent.
     # Turning in place stays allowed (the wheels don't move), and so does backing away.
@@ -249,7 +257,8 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
             v = 0.0
             flags.append('emergency_stop_front')
     if v < 0.0 and p.rear is not None and (
-            p.rear <= limits.hard_stop_distance + stopping_distance(-v, limits)):
+            p.rear <= limits.hard_stop_distance
+            + stopping_distance(max(-v, p.rear_closing or 0.0), limits)):
         v = 0.0
         flags.append('emergency_stop_rear')
     if v > 0.0 and edge_ahead:

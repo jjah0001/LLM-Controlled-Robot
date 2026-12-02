@@ -185,3 +185,17 @@ def test_intent_chooses_its_own_stop_distance():
     assert lim.stop_distance == 0.5
     assert abs(lim.slow_distance - lim.stop_distance
                - (LIM.slow_distance - LIM.stop_distance)) < 1e-9        # same slow-down span
+
+
+def test_reversing_also_brakes_on_the_real_speed():
+    backing = c.ControllerState(linear=-0.05)
+    intent = c.Intent(linear=-1.0, expires_at=100.0)
+    slow = c.Perception(rear=0.3, front_known=True, rear_known=True, rear_closing=0.05)
+    assert 'emergency_stop_rear' not in c.step(backing, intent, slow, LIM, 1.0, 0.05).flags
+    fast = c.Perception(rear=0.3, front_known=True, rear_known=True, rear_closing=0.6)
+    state = c.step(backing, intent, fast, LIM, 1.0, 0.05)
+    assert state.linear == 0.0 and 'emergency_stop_rear' in state.flags
+    cap = c.clearance_speed_cap(0.5, LIM)
+    over = c.Perception(rear=0.5, front_known=True, rear_known=True, rear_closing=3.0 * cap)
+    state = c.step(c.ControllerState(linear=-cap), intent, over, LIM, 1.0, 0.05)
+    assert 'overspeed_rear' in state.flags and -cap < state.linear <= 0.0

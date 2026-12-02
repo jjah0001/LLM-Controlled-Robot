@@ -193,6 +193,8 @@ class MotionController(Node):
         self._stalled_t = -math.inf
         self._front_log = collections.deque()     # (time, LiDAR front clearance) per scan
         self._closing = None                      # measured approach speed ahead (m/s)
+        self._rear_log = collections.deque()      # the same behind, for reversing
+        self._rear_closing = None
         # The same from the ultrasonic, which alone sees furniture below the LiDAR's plane.
         self._us_log = collections.deque()
         self._us_closing = None
@@ -246,6 +248,9 @@ class MotionController(Node):
             msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max,
             self.geom)
         self._update_closing(now, perception.corridor_clearance(ang, rng, self.geom))
+        self._rear_closing = self._track_closing(
+            self._rear_log, now, perception.corridor_clearance(ang, rng, self.geom, forward=False),
+            self.scan_timeout)
         profile = perception.range_profile(ang, rng)
         cal = self._cal()
         cmd_rot, cmd_lin = self._cmd_rot, self._cmd_lin
@@ -601,7 +606,8 @@ class MotionController(Node):
             front=front, rear=lidar_rear, side_left=side_l, side_right=side_r,
             front_known=scan_ok or us_ok, rear_known=scan_ok,
             cliff_front=cliff_front, cliff_rear=cliff_rear, cliff_known=cliff_known,
-            front_closing=self._front_closing(scan_ok, us_ok))
+            front_closing=self._front_closing(scan_ok, us_ok),
+            rear_closing=self._rear_closing if scan_ok else None)
 
     def _front_closing(self, scan_ok: bool, us_ok: bool):
         """The faster of the LiDAR and ultrasonic approach speeds; None if neither knows."""
