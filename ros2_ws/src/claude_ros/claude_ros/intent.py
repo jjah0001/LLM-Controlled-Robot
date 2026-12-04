@@ -61,6 +61,11 @@ DECISION_SCHEMA = {
             'type': 'string',
             'description': 'A new observation worth remembering long term, or empty.',
         },
+        'plan': {
+            'type': 'string',
+            'description': 'Your plan for the next few moves toward the mission, in one or '
+                           'two short sentences. You get it back with your next decision.',
+        },
         'floor': {
             'type': 'string',
             'enum': ['', 'hard_floor', 'carpet'],
@@ -68,7 +73,7 @@ DECISION_SCHEMA = {
         },
     },
     'required': ['linear', 'angular', 'turn_deg', 'distance_m', 'duration_s', 'stop_distance_m',
-                 'reason', 'say', 'note', 'floor'],
+                 'reason', 'say', 'note', 'floor', 'plan'],
     'additionalProperties': False,
 }
 
@@ -153,6 +158,11 @@ def extras(data: dict) -> tuple:
     def text(key, limit):
         return ' '.join(str(data.get(key) or '').split())[:limit]
     return text('say', 200), text('note', 300)
+
+
+def plan_of(data: dict) -> str:
+    """The decision's working plan, trimmed; '' when absent."""
+    return ' '.join(str(data.get('plan') or '').split())[:400]
 
 
 def stop_intent(reason: str) -> dict:

@@ -579,6 +579,7 @@ class MotionController(Node):
                 ang, rng, self.limits.slow_distance, self.geom)
             world['lidar_ok'] = True
             world['lidar_sectors_m'] = perception.sector_distances(ang, rng, s.range_max)
+            world['free_path_by_turn_m'] = perception.free_path_by_turn(ang, rng, self.geom)
 
         us_ok = self._us is not None and now - self._us_t <= self.us_timeout
         us = self._us if us_ok else None

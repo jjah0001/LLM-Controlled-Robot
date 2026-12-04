@@ -246,6 +246,7 @@ class ClaudeAgentNode(Node):
         self.max_goal_wait = 30.0       # never wait longer than this for one to finish
         self._goal_done_t = 0.0
         self._consecutive_turns = 0
+        self._plan = ''                 # the plan Claude wrote last time, handed back to it
         self.settle_s = 0.2             # pause after a goal before taking the next image
         # Seconds between decisions while cruising (Claude's thinking time included), so
         # open-ended motion can be held until the next one instead of stopping in between.
@@ -355,6 +356,7 @@ class ClaudeAgentNode(Node):
             'camera': 'attached' if b64 else 'unavailable',
             'recent_decisions_oldest_first': list(self._history),
             'consecutive_fixed_turns': self._consecutive_turns,
+            'your_plan_from_last_decision': self._plan or 'none yet',
             'expected_next_decision_s': round(self._cycle_s, 1),
             'memory_notes': self.memory.recent(self.memory_recall),
         }
@@ -384,6 +386,7 @@ class ClaudeAgentNode(Node):
             self._publish(intent_mod.stop_intent('unparseable decision'))
             return
 
+        self._plan = intent_mod.plan_of(raw)
         decision = intent_mod.hold_until_next(decision, self._cycle_s, self.max_dur)
         self._publish(decision)
         published = time.monotonic()
@@ -412,6 +415,13 @@ class ClaudeAgentNode(Node):
                     self.get_logger().info(f'Remembered: {note}')
             except OSError as e:
                 self.get_logger().warn(f'Could not save note to {self.memory.path}: {e}')
+        if self._history:
+            # How the previous move turned out, seen now: what the safety layer did and
+            # where it left the robot, so the same blocked move isn't tried again blindly.
+            self._history[-1]['then'] = {
+                'flags': summary.get('controller_flags'),
+                'front_clearance_m': summary.get('front_clearance_m'),
+                'heading_deg': (summary.get('heading') or {}).get('heading_deg')}
         entry = {k: decision[k] for k in ('linear', 'angular', 'turn_deg', 'distance_m',
                                           'stop_distance_m', 'reason')}
         entry['front_clearance_m_at_decision'] = summary.get('front_clearance_m')
@@ -427,6 +437,8 @@ class ClaudeAgentNode(Node):
         if decision['stop_distance_m']:
             motion += f' stop@{decision["stop_distance_m"]:.2f}m'
         self.get_logger().info(f'[{latency:.1f}s] {motion} | {decision["reason"]}')
+        if self._plan:
+            self.get_logger().info(f'Plan: {self._plan}')
 
     def _call_claude(self, content):
         kwargs = dict(

@@ -114,6 +114,26 @@ def corridor_clearance(angles: np.ndarray, ranges: np.ndarray, geometry: ScanGeo
     return None if d is None else max(0.0, d)
 
 
+def free_path_by_turn(angles: np.ndarray, ranges: np.ndarray, geometry: ScanGeometry,
+                      step_deg: float = 10.0, open_m: float = 3.0) -> dict:
+    """How far the robot could drive straight after turning in place by each angle.
+
+    For every turn from -180 to +180 degrees in ``step_deg`` steps (+ = left), the free
+    distance from the bumper along the corridor the safety layer checks, after the turn.
+    This finds gaps the 45 degree sectors can't resolve, such as a doorway just past a
+    corner. Returns {turn_deg: metres}, capped at ``open_m`` (``open_m`` = open as far as
+    it matters).
+    """
+    out = {}
+    n = int(round(360.0 / step_deg))
+    for k in range(-n // 2 + 1, n // 2 + 1):
+        turn = k * step_deg
+        d = corridor_clearance(wrap_angle(angles - math.radians(turn)), ranges, geometry)
+        out[int(turn) if float(turn).is_integer() else turn] = round(
+            open_m if d is None else min(d, open_m), 2)
+    return out
+
+
 def side_clearances(angles: np.ndarray, ranges: np.ndarray, look_ahead_m: float,
                     geometry: ScanGeometry):
     """Sideways gap between the robot's flanks and obstacles just ahead of it.

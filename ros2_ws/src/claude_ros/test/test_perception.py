@@ -187,3 +187,16 @@ def test_estimate_rotation_follows_a_fast_spin_from_the_predicted_turn():
     cur = pc.range_profile(*_room_scan(0.0, 0.0, math.radians(100.0)))
     est = pc.estimate_rotation(key, cur, guess=math.radians(80.0))
     assert abs(math.degrees(est) - 100.0) < 1.5
+
+
+def test_free_path_by_turn_finds_the_gap_past_a_corner():
+    # A cabinet face 0.5 m ahead that ends just left of straight ahead (as measured at
+    # Ratangga's doorway), then open floor: straight on is blocked, 30 degrees left is open.
+    pts = [(0.5, y) for y in np.linspace(-0.7, 0.03, 40)]
+    ang = np.array([math.atan2(y, x) for x, y in pts])
+    rng = np.array([math.hypot(x, y) for x, y in pts])
+    free = pc.free_path_by_turn(ang, rng, GEOM)
+    assert len(free) == 36 and min(free) == -170 and max(free) == 180
+    assert free[0] < 0.5                    # the cabinet is in the way straight ahead
+    assert free[30] == 3.0                  # open past the corner
+    assert free[-30] < 0.5                  # turning right only faces more cabinet
