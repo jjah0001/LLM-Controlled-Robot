@@ -37,6 +37,7 @@ BLOCKING_FLAGS = ('blocked', 'emergency', 'cliff', 'no_forward', 'no_rear', 'no_
 CLOSING_WINDOW_S = 0.3      # front clearance history used to measure the approach speed
 MAX_CLOSING_MPS = 2.0       # faster than this between scans: a different object, not motion
 WAYPOINT_TIMEOUT_S = 20.0   # a waypoint leg that hasn't finished by then stops
+TURNING_RADPS = 0.2         # turning faster than this: approach speed can't be measured
 
 
 def closing_speed(history) -> float | None:
@@ -301,9 +302,16 @@ class MotionController(Node):
         """Measure how fast the gap ahead is really shrinking, whatever the motors were told."""
         self._closing = self._track_closing(self._front_log, now, front, self.scan_timeout)
 
-    @staticmethod
-    def _track_closing(log, now: float, front, timeout: float):
-        """Add one clearance sample to ``log`` and return the approach speed (m/s) or None."""
+    def _track_closing(self, log, now: float, front, timeout: float):
+        """Add one clearance sample to ``log`` and return the approach speed (m/s) or None.
+
+        Not while turning: then the nearest thing ahead sweeps from one object to the next,
+        which reads as rushing toward something (false emergency stops at 1.4 m in a
+        curve). The emergency stop still applies at the commanded speed meanwhile.
+        """
+        if abs(self._state.angular) > TURNING_RADPS:
+            log.clear()
+            return None
         if log and (front is None or now - log[-1][0] > timeout or abs(
                 log[-1][1] - front) > MAX_CLOSING_MPS * (now - log[-1][0])):
             log.clear()             # nothing ahead, a gap in the readings, or a new object

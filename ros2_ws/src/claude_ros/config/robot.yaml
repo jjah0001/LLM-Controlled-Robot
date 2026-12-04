@@ -70,7 +70,7 @@ motion_controller:
 claude_agent:
   ros__parameters:
     model: claude-opus-5-5        # claude-haiku-5-5 is faster and cheaper if latency matters
-    effort: medium                # thinks things through; "low" is quicker for open cruising
+    effort: low                   # quick decisions (2-4 s) keep it reacting to a fresh view while it moves
     max_tokens: 4096
     refusal_fallback: true
     decision_period_s: 2.0        # one Claude call every ~2 s (longer if the call is slower)
