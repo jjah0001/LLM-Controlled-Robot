@@ -200,3 +200,20 @@ def test_free_path_by_turn_finds_the_gap_past_a_corner():
     assert free[0] < 0.5                    # the cabinet is in the way straight ahead
     assert free[30] == 3.0                  # open past the corner
     assert free[-30] < 0.5                  # turning right only faces more cabinet
+
+
+def test_casing_beside_the_flank_is_not_ahead():
+    # A door casing 0.04 m off the right flank, level with the front of the body: driving
+    # straight can't hit it, so it mustn't read as an obstacle 0 m ahead.
+    pts = [(x, -0.14) for x in np.linspace(0.0, 0.08, 5)]
+    ang = np.array([math.atan2(y, x) for x, y in pts])
+    rng = np.array([math.hypot(x, y) for x, y in pts])
+    assert pc.corridor_clearance(ang, rng, GEOM) is None
+    # ...but the same casing just past the bumper is in the path, and so is anything
+    # right in front of the body.
+    def clearance(points):
+        a = np.array([math.atan2(y, x) for x, y in points])
+        r = np.array([math.hypot(x, y) for x, y in points])
+        return pc.corridor_clearance(a, r, GEOM)
+    assert abs(clearance([(0.2, -0.14)] * 3) - 0.1) < 1e-6
+    assert abs(clearance([(0.11, y) for y in (-0.02, 0.0, 0.02)]) - 0.01) < 1e-6

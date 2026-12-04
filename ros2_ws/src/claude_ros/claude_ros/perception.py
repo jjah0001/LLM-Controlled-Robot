@@ -105,11 +105,17 @@ def corridor_clearance(angles: np.ndarray, ranges: np.ndarray, geometry: ScanGeo
     x = ranges * np.cos(angles)
     y = ranges * np.sin(angles)
     half = geometry.half_width_m + geometry.corridor_margin_m
+    # Points in the side margin that are still level with the body (not yet past the
+    # bumper) are beside the robot, not ahead of it: driving straight can't reach them,
+    # and counting them read a door casing at the robot's flank as "0.0 m ahead", which
+    # blocked every forward move through a doorway. Points in front of the body itself
+    # still count, down to 0 when touching.
+    flank = np.abs(y) > geometry.half_width_m
     if forward:
-        mask = (x > 0.0) & (np.abs(y) <= half)
+        mask = (x > 0.0) & (np.abs(y) <= half) & ~(flank & (x < geometry.to_front_m))
         d = _robust_min(x[mask] - geometry.to_front_m)
     else:
-        mask = (x < 0.0) & (np.abs(y) <= half)
+        mask = (x < 0.0) & (np.abs(y) <= half) & ~(flank & (-x < geometry.to_rear_m))
         d = _robust_min(-x[mask] - geometry.to_rear_m)
     return None if d is None else max(0.0, d)
 
