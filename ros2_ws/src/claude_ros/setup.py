@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'claude_agent_node = claude_ros.claude_agent_node:main',
             'motion_controller_node = claude_ros.motion_controller_node:main',
+            'mission = claude_ros.mission_cli:main',
         ],
     },
 )

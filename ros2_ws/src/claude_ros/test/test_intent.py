@@ -101,3 +101,16 @@ def test_waypoint_wins_and_is_clamped():
     assert d['travel_m'] == 0.0 and d['head_deg'] == 0.0      # too short: no waypoint
     d = intent.normalise({'head_deg': -20, 'travel_m': 0.8, 'linear': -0.5}, 1.0, 6.0)
     assert d['linear'] == 0.5                                  # always forward
+
+
+def test_mission_status_defaults_to_working():
+    assert intent.status_of({'mission_status': 'done'}) == 'done'
+    assert intent.status_of({'mission_status': 'cannot'}) == 'cannot'
+    assert intent.status_of({'mission_status': 'bogus'}) == 'working'
+    assert intent.status_of(None) == 'working'
+
+
+def test_mission_text_recognises_no_mission():
+    assert intent.mission_text('  Find   the red ball ') == 'Find the red ball'
+    for idle in ('', None, 'stop', 'STOP!', 'none', 'wait'):
+        assert intent.mission_text(idle) == ''

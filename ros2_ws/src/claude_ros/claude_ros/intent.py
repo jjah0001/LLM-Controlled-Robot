@@ -83,10 +83,17 @@ DECISION_SCHEMA = {
             'enum': ['', 'hard_floor', 'carpet'],
             'description': 'Switch motor power for this floor type, or empty to keep it.',
         },
+        'mission_status': {
+            'type': 'string',
+            'enum': ['working', 'done', 'cannot'],
+            'description': '"working" while the mission goes on; "done" once your senses show '
+                           'it is complete; "cannot" once you are sure it cannot be done (say '
+                           'why). "done" and "cannot" stop you until you get a new mission.',
+        },
     },
     'required': ['linear', 'angular', 'turn_deg', 'distance_m', 'head_deg', 'travel_m',
                  'duration_s', 'stop_distance_m',
-                 'reason', 'say', 'note', 'floor', 'plan'],
+                 'reason', 'say', 'note', 'floor', 'plan', 'mission_status'],
     'additionalProperties': False,
 }
 
@@ -190,6 +197,22 @@ def extras(data: dict) -> tuple:
 def plan_of(data: dict) -> str:
     """The decision's working plan, trimmed; '' when absent."""
     return ' '.join(str(data.get('plan') or '').split())[:400]
+
+
+def status_of(data: dict) -> str:
+    """The decision's mission status: 'working' (the default), 'done' or 'cannot'."""
+    status = data.get('mission_status') if isinstance(data, dict) else None
+    return status if status in ('done', 'cannot') else 'working'
+
+
+# Mission texts that mean "no mission: stand still and wait for one".
+IDLE_MISSIONS = ('', 'none', 'wait', 'idle', 'stop', 'cancel')
+
+
+def mission_text(text) -> str:
+    """A mission, tidied; '' for no mission (empty, or a word such as 'stop')."""
+    text = ' '.join(str(text or '').split())[:500]
+    return '' if text.lower().strip('.!') in IDLE_MISSIONS else text
 
 
 def stop_intent(reason: str) -> dict:

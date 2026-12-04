@@ -3,6 +3,7 @@
     ros2 launch claude_ros robot.launch.py
     ros2 launch claude_ros robot.launch.py use_agent:=false   # sensors + controller only
     ros2 launch claude_ros robot.launch.py mission:="Find the red ball" model:=claude-haiku-5-5
+    ros2 launch claude_ros robot.launch.py mission:=none     # then: ros2 run claude_ros mission
     ros2 launch claude_ros robot.launch.py surface:=carpet     # more motor power
     ros2 launch claude_ros robot.launch.py min_duty:=85 kick_s:=0.25
     ros2 launch claude_ros robot.launch.py use_cliff:=true          # IR edge sensors fitted
@@ -109,6 +110,7 @@ def generate_launch_description():
         DeclareLaunchArgument('model', default_value='',
                               description='Override the Claude model ID from robot.yaml'),
         DeclareLaunchArgument('mission', default_value='',
-                              description='Override the mission text from robot.yaml'),
+                              description='Override the mission text from robot.yaml; "none" '
+                                          '= wait for one (ros2 run claude_ros mission)'),
         OpaqueFunction(function=_setup),
     ])

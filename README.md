@@ -341,7 +341,7 @@ Useful options, added to the end of the launch line:
 
 | Option | What it does |
 |---|---|
-| `mission:="Find the kitchen"` | Gives Ratangga a task. The default is to explore safely. |
+| `mission:="Find the kitchen"` | Gives Ratangga a task. The default is to explore safely; `none` makes it wait for one (see [Giving Ratangga a mission](#giving-ratangga-a-mission)) |
 | `use_agent:=false` | Starts the sensors and safety layer without Claude (no API key needed) |
 | `use_camera:=false` / `use_lidar:=false` | Runs without that sensor |
 | `use_cliff:=true` | Turns on the [edge sensors](#edge-sensors-stops-falls) |
@@ -352,9 +352,33 @@ Useful options, added to the end of the launch line:
 All the settings are in `ros2_ws/src/claude_ros/config/robot.yaml`. To change Ratangga's
 personality and rules, edit [CLAUDE.md](CLAUDE.md). Both take effect the next time you launch.
 
-Ratangga decides its own route from what it sees and measures, so keep the mission to the
-goal ("Leave this room through its doorway, then stop just past the threshold and say you
-have left the room") rather than directions. It remembers what it learns in
+### Giving Ratangga a mission
+
+A mission is any task in plain words: "Explore the house", "Go to the kitchen", "Find a
+ball", "Go back to where you started". Ratangga decides its own route from what it sees and
+measures, so give it the goal rather than directions. When it has done the mission, or is
+sure it can't (the only way is down stairs, a door is closed, it has searched everywhere it
+can reach), it says so, stops, and waits for the next one without making any more API calls.
+
+You can give it a mission when you start it (`mission:="Find a ball"`), or start it waiting
+and give it missions while it runs, from a second terminal:
+
+```bash
+# Terminal 1: start Ratangga with no mission. It stands still and waits.
+ros2 launch claude_ros robot.launch.py surface:=carpet mission:=none
+
+# Terminal 2: give it a mission. This shows what it says and remembers, and exits when the
+# mission is done or can't be done. Ctrl+C here stops the robot.
+ros2 run claude_ros mission "Go to the kitchen"
+
+# Or type one mission after another (type stop to stop it, quit to leave):
+ros2 run claude_ros mission
+```
+
+A new mission replaces the current one straight away. `ros2 run claude_ros mission stop`
+stops the robot. Ctrl+C in terminal 1 stops everything. The status of the current mission is
+published on `/claude/mission_status` (`working`, `done`, `cannot`, or `waiting` with no
+mission). It remembers what it learns in
 `~/.ros/robot_memory/notes.jsonl`, one note per line. If it remembers something wrong (for
 example, it says it got somewhere it didn't), edit or delete that line before the next run,
 or delete the file to make it forget everything.

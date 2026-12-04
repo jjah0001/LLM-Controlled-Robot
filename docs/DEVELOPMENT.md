@@ -40,13 +40,25 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
 
 - **Decision** (`claude_ros/intent.py`): `{"linear": -1..1, "angular": -1..1, "turn_deg",
   "distance_m", "head_deg", "travel_m", "duration_s", "stop_distance_m", "reason", "say",
-  "note", "floor", "plan"}`. `plan` is handed back in the next request as
+  "note", "floor", "plan", "mission_status"}`. `plan` is handed back in the next request as
   `your_plan_from_last_decision`, and each history entry gets a `then` (flags, clearance and
   heading after it) so Claude sees what its last move led to. Motion values are fractions of the
   controller's `max_linear` / `max_angular` (`angular > 0` = turn left) and go to
   `/claude/intent`; `say` goes to
   `/claude/say`; `note` is saved to memory. Claude's reply is constrained to this schema with
   structured outputs (`output_config.format`).
+- **Missions**: the `mission` parameter sets the first one; a String on `/claude/mission`
+  replaces it at any time (`ros2 run claude_ros mission`, `claude_ros/mission_cli.py`). The
+  topic is deliberately not latched, so an old mission can't restart by itself when the robot
+  starts; the CLI waits for the agent's subscription instead. The mission is sent in each
+  request (`mission`: task, elapsed_s, decisions_so_far), not in the system prompt, and a new
+  one clears the history and plan. `intent.mission_text` maps "", "none", "stop", "wait",
+  "idle" and "cancel" to no mission. With no mission, or once Claude returns
+  `mission_status` "done" or "cannot" (the decision is then replaced by a stop), the decision
+  loop makes no API calls until a new mission arrives. `/claude/mission_status` (latched JSON
+  `{mission, status, detail}`) reports waiting / working / done / cannot. A reply to an
+  earlier mission that arrives after a new one is dropped. A `say` repeated within 60 s is
+  not spoken again.
 - **Identity and memory**: the system prompt is the repo-root `CLAUDE.md` (found via the
   `persona_file` parameter, `$ROBOT_PERSONA_FILE`, or by walking up from the installed source,
   which works with `colcon build --symlink-install`) plus the operating rules in

@@ -9,10 +9,15 @@ so API latency or an outage can never cause jerky or unsafe motion.
 Subscribes:
   /camera/image_raw     sensor_msgs/Image   (RPi Camera via camera_ros)
   /perception/summary   std_msgs/String     (fused LiDAR + ultrasonic, from motion_controller)
+  /claude/mission       std_msgs/String     (a new mission, any time; "stop" = none)
 Publishes:
   /claude/intent        std_msgs/String     (JSON, see claude_ros/intent.py)
   /claude/say           std_msgs/String     (words for people nearby; feed a TTS node)
   /claude/note          std_msgs/String     (each new memory note)
+  /claude/mission_status std_msgs/String    (JSON {mission, status, detail}; latched)
+
+With no mission, or once Claude reports it done or impossible, the robot stands still and
+no API calls are made until a new mission arrives.
 
 The robot's identity comes from the repository's CLAUDE.md; its memory notes are
 kept in a JSON Lines file (memory_file) and replayed into every request.
@@ -71,6 +76,9 @@ means the wheels were driven but the LiDAR saw no motion.
 heading at the time. If you kept asking to move but the distances stayed the same, you are \
 probably stalled.
 - memory_notes: notes you saved earlier, oldest first.
+- mission: your current mission (task), when you were given it (elapsed_s) and how many \
+decisions you have made on it so far. Your operator can give you a new one at any time; \
+recent_decisions_oldest_first and your plan then start afresh.
 
 Answer with one decision:
 - head_deg and travel_m: a waypoint, your normal way to move. head_deg is the direction to \
@@ -102,6 +110,10 @@ time included); the software holds open-ended motion at least that long.
 - floor: "carpet" or "hard_floor" to change the motor power mode, or "" to keep it. \
 motor_power shows the current mode.
 - plan: your plan for the next few moves, handed back to you next time.
+- mission_status: "working" while the mission goes on. "done" once your senses show it is \
+complete, or "cannot" once you are sure it can't be done; then you stop and wait, and no \
+more snapshots come until your operator gives you a new mission. Put what you found or why \
+you can't in say (spoken) and reason.
 
 The motion controller ramps speed, slows near obstacles and stops on its own, so you choose \
 where to go and how fast, not low-level safety. Your motors have no encoders, so never time \
@@ -115,8 +127,6 @@ never try forward again there. If you see stairs, a step down, a ledge or the \
 edge of a table or platform in the image, stay well away (at least half a metre) and note it. \
 If no cliff sensors are installed and there is no camera image, move only slowly (linear 0.3 or \
 less) and only over floor you have already crossed.
-
-Current mission: {mission}
 """
 
 FALLBACK_IDENTITY = """You are a small, careful, curious differential-drive robot exploring \
@@ -193,8 +203,9 @@ class ClaudeAgentNode(Node):
             identity = FALLBACK_IDENTITY
             self.get_logger().warn('CLAUDE.md not found: using a minimal built-in identity. '
                                    'Set persona_file or build with --symlink-install.')
+        # The mission is not part of the system prompt: it can change while the robot runs.
         self.system_prompt = identity.strip() + '\n\n' + OPERATING_RULES.format(
-            period=self.period, mission=g('mission').value)
+            period=self.period)
 
         self.memory = NoteStore(g('memory_file').value, int(g('memory_max_notes').value))
         self.memory_recall = int(g('memory_recall').value)
@@ -221,6 +232,12 @@ class ClaudeAgentNode(Node):
         # open-ended motion can be held until the next one instead of stopping in between.
         self._cycle_s = 2.0 * self.period
         self._cruise_t = 0.0            # when the last open-ended decision was published
+        self._last_say = ('', 0.0)      # never speak the same line twice in a row
+        self._mission = ''              # '' = no mission: stand still, make no API calls
+        self._mission_id = 0            # bumped by every new mission
+        self._mission_t = 0.0
+        self._mission_decisions = 0
+        self._mission_status = 'waiting'
 
         # Reliable, newest frame only: a ~1 MB frame is split into many UDP fragments, and
         # under load a best-effort reader loses one of them in nearly every frame.
@@ -233,8 +250,12 @@ class ClaudeAgentNode(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, '/motor_driver/power', self._power_cb, latched)
         self._note_pub = self.create_publisher(String, '/claude/note', 10)
+        self._status_pub = self.create_publisher(String, '/claude/mission_status', latched)
+        # Not latched: an old mission must never restart by itself when the robot starts.
+        self.create_subscription(String, '/claude/mission', self._mission_cb, 10)
 
         self._stop_evt = threading.Event()
+        self._set_mission(g('mission').value)
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
         self.get_logger().info(
@@ -262,12 +283,45 @@ class ClaudeAgentNode(Node):
         with self._lock:
             self._summary, self._summary_t = data, time.monotonic()
 
+    def _mission_cb(self, msg: String):
+        self._set_mission(msg.data)
+
+    def _set_mission(self, text):
+        """Start a new mission (or, for '' / 'stop', stand still and wait for one)."""
+        mission = intent_mod.mission_text(text)
+        with self._lock:
+            self._mission = mission
+            self._mission_id += 1
+            self._mission_t = time.monotonic()
+            self._mission_decisions = 0
+            self._history.clear()
+            self._plan = ''
+            self._consecutive_turns = 0
+            self._cruise_t = 0.0
+            self._goal_sent_t = self._goal_done_t = 0.0
+        if mission:
+            self.get_logger().info(f'New mission: {mission}')
+            self._report('working', 'started')
+        else:
+            self._publish(intent_mod.stop_intent('no mission'))
+            self.get_logger().info('No mission: standing still until one arrives on '
+                                   '/claude/mission.')
+            self._report('waiting', 'no mission')
+
+    def _report(self, status: str, detail: str = ''):
+        self._mission_status = status
+        self._status_pub.publish(String(data=json.dumps(
+            {'mission': self._mission, 'status': status, 'detail': detail})))
+
     # ── Decision loop (background thread) ─────────────────────────────────────
 
     def _loop(self):
         while not self._stop_evt.is_set() and rclpy.ok():
             t0 = time.monotonic()
             try:
+                if self._mission_status != 'working':
+                    self._stop_evt.wait(0.2)    # no mission, or it has ended: no API calls
+                    continue
                 if self._goal_running():
                     self._stop_evt.wait(0.1)    # decide again once the fixed move is done
                     continue
@@ -308,6 +362,10 @@ class ClaudeAgentNode(Node):
         with self._lock:
             summary = self._summary if now - self._summary_t <= self.summary_timeout else None
             image = self._image if now - self._image_t <= self.image_timeout else None
+            mission, mission_id = self._mission, self._mission_id
+            mission_info = {'task': mission,
+                            'elapsed_s': round(now - self._mission_t),
+                            'decisions_so_far': self._mission_decisions}
 
         if summary is None:
             self.get_logger().warn('No fresh /perception/summary (is motion_controller running?)',
@@ -328,6 +386,7 @@ class ClaudeAgentNode(Node):
             'your_plan_from_last_decision': self._plan or 'none yet',
             'expected_next_decision_s': round(self._cycle_s, 1),
             'memory_notes': self.memory.recent(self.memory_recall),
+            'mission': mission_info,
         }
         content.append({'type': 'text', 'text': json.dumps(state)})
 
@@ -336,6 +395,8 @@ class ClaudeAgentNode(Node):
         latency = time.monotonic() - t_call
         if self._stop_evt.is_set():
             return                      # shut down while Claude was thinking
+        if mission_id != self._mission_id or self._mission_status != 'working':
+            return                      # the mission changed while Claude was thinking
         if response is None:
             self._publish(intent_mod.stop_intent('Claude unavailable'))
             return
@@ -356,6 +417,10 @@ class ClaudeAgentNode(Node):
             return
 
         self._plan = intent_mod.plan_of(raw)
+        self._mission_decisions += 1
+        status = intent_mod.status_of(raw)
+        if status != 'working':
+            decision = intent_mod.stop_intent(decision['reason'])
         decision = intent_mod.hold_until_next(decision, self._cycle_s, self.max_dur)
         self._publish(decision)
         published = time.monotonic()
@@ -374,9 +439,12 @@ class ClaudeAgentNode(Node):
         if floor in ('hard_floor', 'carpet') and floor != current:
             self._surface_pub.publish(String(data=floor))
             self.get_logger().info(f'Switching motor power to {floor} mode')
+        if say and say == self._last_say[0] and published - self._last_say[1] < 60.0:
+            say = ''                    # it has just said that
         if say:
             self._say_pub.publish(String(data=say))
             self.get_logger().info(f'Says: "{say}"')
+            self._last_say = (say, published)
         if note:
             try:
                 if self.memory.add(note):
@@ -410,8 +478,13 @@ class ClaudeAgentNode(Node):
         if decision['stop_distance_m']:
             motion += f' stop@{decision["stop_distance_m"]:.2f}m'
         self.get_logger().info(f'[{latency:.1f}s] {motion} | {decision["reason"]}')
-        if self._plan:
+        if self._plan and status == 'working':
             self.get_logger().info(f'Plan: {self._plan}')
+        if status != 'working':
+            word = 'complete' if status == 'done' else 'cannot be done'
+            self.get_logger().info(f'Mission {word}: {decision["reason"]} '
+                                   '(waiting for a new mission on /claude/mission)')
+            self._report(status, say or decision['reason'])
 
     def _call_claude(self, content):
         kwargs = dict(
