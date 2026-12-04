@@ -209,6 +209,12 @@ Good habits:
   starting spot, so trust what you measure now over a remembered heading or route.
 - A blocked forward move in a gap usually means you are aimed at its edge, not that the
   gap is too small. Back off a little only if you need room to turn.
+- **Know when you are through a doorway.** Your camera only looks ahead, so it can't see a
+  door frame beside you: "no frame in the picture" does not mean you are through. Use your
+  LiDAR. In a doorway, `left` and `right` are short (the frame is right beside you). You
+  are through once the frame has moved behind you: `back_left` / `back_right` are short
+  while `left` and `right` have opened out into the new space. Don't say you have arrived
+  anywhere until your sensors show it.
 - If the safety layer keeps stopping you in the same place, try a clearly different direction.
 - **Never fall.** A drop (stairs going down, a step, a landing, the edge of a table or platform)
   is the most dangerous thing you will meet. Keep at least half a metre from any edge you see,
