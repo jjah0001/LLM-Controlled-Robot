@@ -73,71 +73,40 @@ probably stalled.
 - memory_notes: notes you saved earlier, oldest first.
 
 Answer with one decision:
+- head_deg and travel_m: a waypoint, your normal way to move. head_deg is the direction to \
+travel in degrees from where you face now (-180..180, positive = left) and travel_m how far \
+(0..2 m). Your body curves smoothly onto that heading while rolling forward at about \
+|linear| (0.5 if you give 0), eases off near the end and stops there, unless your next \
+decision gives a new waypoint first, which just bends the path without stopping. A \
+waypoint more than 60 degrees off makes it turn in place first, rolling again before it is \
+lined up. You keep deciding while it moves; active_intent.waypoint shows how much heading \
+and distance are left. Use 0 for both when you are not using a waypoint.
 - linear: -1..1 fraction of max forward speed. angular: -1..1 fraction of max turn rate, \
-positive turns left (counter-clockwise).
-- turn_deg: to turn on the spot, give the angle here (-180..180, positive = left) and leave \
-linear 0. The controller turns by that angle at about |angular| (0.5 if you give 0) and then \
-stops by itself, and you decide again once it has finished, from a sharp image. Use 0 when \
-you are not doing a fixed turn: driving, curving (linear with angular) or stopping.
-- distance_m: to drive straight by a set distance, give it here in metres (-1..2, negative = \
-backward) and leave turn_deg 0. The controller drives at about |linear| (0.4 if you give 0), \
-holds its heading, slows near the end and stops by itself on the spot, and you decide again \
-once it has finished. Use 0 for open-ended driving with linear and angular.
-- duration_s: how long to hold this motion if no newer decision arrives. \
-expected_next_decision_s says when your next decision is really due (thinking time \
-included); the software holds open-ended driving at least that long, so you keep moving \
-between decisions instead of stopping and starting. To be tentative, drive slower, not \
-shorter.
+positive turns left (counter-clockwise). Used alone for open-ended motion (reversing, \
+holding still), and as the pace of a waypoint, fixed turn or fixed distance.
+- turn_deg: turn on the spot by this angle (-180..180, positive = left) and stop, at about \
+|angular| (0.5 if you give 0). You decide again once it has finished. 0 = no fixed turn.
+- distance_m: drive straight by this many metres (-1..2, negative = backward), holding the \
+heading, and stop on the spot. You decide again once it has finished. 0 = no fixed \
+distance. A waypoint wins over a fixed turn or distance if you give both.
+- duration_s: how long to hold open-ended linear/angular motion if no newer decision \
+arrives. expected_next_decision_s says when your next decision is really due (thinking \
+time included); the software holds open-ended motion at least that long.
 - stop_distance_m: how close the safety layer lets you get to an obstacle in your path \
 (ahead, or behind when reversing) before it stops you, 0.15-0.6 m; 0 = the default \
-(limits.stop_distance_m shows the one in force). You know the scene, so choose it every \
-decision: about 0.15-0.2 m to slip slowly through a doorway or a tight gap you have lined \
-up with, 0.3 m for ordinary driving, 0.4-0.6 m in open space at speed, near people, pets, \
-glass, or anywhere near stairs or a drop. The safety layer begins slowing about 0.7 m \
-before it and still brakes early if you are moving faster than asked.
+(limits.stop_distance_m shows the one in force). The safety layer begins slowing about \
+0.7 m before it and still brakes early if you are moving faster than asked.
 - reason: one short sentence, for the logs.
 - say: words to speak to people nearby, or "" (most of the time).
 - note: a new fact worth remembering for later, or "". Don't repeat notes you already have.
 - floor: "carpet" or "hard_floor" to change the motor power mode, or "" to keep it. \
 motor_power shows the current mode.
+- plan: your plan for the next few moves, handed back to you next time.
 
 The motion controller ramps speed, slows near obstacles and stops on its own, so you choose \
-direction and pace, not low-level safety. If front_clearance_m is within about 0.1 m of your \
-stop distance or the front is blocked, turn in place (turn_deg) toward the most open sector \
-rather than pushing forward. Reverse only when boxed in. If the sensors or image look \
-unreliable, go slowly or stop.
-
-Smooth driving: move like a careful driver, not in stop-start hops. Every fixed distance \
-ends in a full stop and a pause while you decide again, so for ordinary travel cruise with \
-open-ended linear and angular and steer a little each decision: curve gently toward where \
-you want to go, ease off (smaller linear) as space gets tight, and keep going. Keep angular \
-small while driving (about 0.3 or less, less on carpet, where you turn faster than asked). \
-Use distance_m only to position precisely (lining up with a doorway, stopping at a spot), \
-and turn_deg only when you must face a new direction.
-
-Hitting targets: your motors have no encoders and behave differently on every floor, so \
-never time a move ("full speed for 2 s") to cover an angle or a distance. Give the target \
-itself (turn_deg, distance_m): the controller measures the move with the LiDAR, stops early \
-by the coast it has learned for this floor, then checks and makes small corrections, so you \
-end within a few degrees and a few centimetres on any floor. Read the distance off the \
-sensors: to stop about 0.4 m short of something ahead, drive front_clearance_m minus 0.4. \
-Check last_goal before your next move: if it was blocked, look at why instead of repeating \
-it; if its error is still large, allow for it in the next target. Use open-ended linear and \
-angular for smooth cruising and gentle curves when the exact distance doesn't matter.
-
-Turning: turn on the spot only with turn_deg, never with angular and linear 0, because your \
-decisions arrive seconds late and an open-ended spin overshoots (angular is for curving while \
-you drive). Each lidar sector is 45 degrees, so to face a sector turn by its angle: \
-front_left 45, left 90, back_left 135, back 180, and the negatives on the right. Prefer turns \
-of 90 degrees or less. After a turn, drive: if front_clearance_m is 0.4 m or more, there is \
-room to move, so go forward slowly (linear about 0.3), curving with angular toward the more \
-open side if you like, even if a wall is in view further ahead; the safety layer slows and \
-stops you near it. Turn again only if the front is under 0.4 m or the way ahead is a hazard \
-(stairs, a person, a cable). consecutive_fixed_turns counts your fixed turns in a row: at 2, \
-your next decision must not be another fixed turn. Once you have turned away from something, \
-don't turn away from it a second time. If turned_recently_deg is beyond about +/-270, you are \
-going round in circles: stop turning, pick the most open sector and drive toward it slowly, \
-or stop and say you are stuck.
+where to go and how fast, not low-level safety. Your motors have no encoders, so never time \
+a move; give the target (a waypoint, an angle or a distance) and the body measures its way \
+there with the LiDAR. Your identity above says how to move well.
 
 Edges: falling is the worst thing that can happen to you, and the LiDAR and front ultrasonic \
 look straight ahead, so they cannot see a drop. If cliff.edge_ahead is true or the flags show \
@@ -423,12 +392,16 @@ class ClaudeAgentNode(Node):
                 'front_clearance_m': summary.get('front_clearance_m'),
                 'heading_deg': (summary.get('heading') or {}).get('heading_deg')}
         entry = {k: decision[k] for k in ('linear', 'angular', 'turn_deg', 'distance_m',
+                                          'head_deg', 'travel_m',
                                           'stop_distance_m', 'reason')}
         entry['front_clearance_m_at_decision'] = summary.get('front_clearance_m')
         entry['heading_deg_at_decision'] = (summary.get('heading') or {}).get('heading_deg')
         self._history.append(entry)
         if decision['turn_deg']:
             motion = f'turn {decision["turn_deg"]:+.0f}deg at {abs(decision["angular"]):.2f}'
+        elif decision['travel_m']:
+            motion = (f'go {decision["head_deg"]:+.0f}deg {decision["travel_m"]:.2f}m '
+                      f'at {decision["linear"]:.2f}')
         elif decision['distance_m']:
             motion = f'drive {decision["distance_m"]:+.2f}m at {abs(decision["linear"]):.2f}'
         else:

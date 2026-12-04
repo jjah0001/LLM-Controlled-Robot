@@ -8,6 +8,7 @@ from claude_ros import intent
 def test_normalise_clamps_and_survives_garbage():
     d = intent.normalise({'linear': 3, 'angular': 'x', 'duration_s': 99, 'reason': 1}, 1.0, 6.0)
     assert d == {'linear': 1.0, 'angular': 0.0, 'turn_deg': 0.0, 'distance_m': 0.0,
+                 'head_deg': 0.0, 'travel_m': 0.0,
                  'duration_s': 6.0, 'stop_distance_m': 0.0, 'reason': '1'}
     d = intent.normalise({'linear': float('nan'), 'angular': -2}, 1.0, 6.0)
     assert d['linear'] == 0.0 and d['angular'] == -1.0 and d['duration_s'] == 1.0
@@ -88,3 +89,15 @@ def test_open_ended_motion_is_held_until_the_next_decision():
                   intent.normalise({'turn_deg': 90, 'duration_s': 1.0}, 1.0, 6.0),
                   intent.normalise({'distance_m': 0.5, 'duration_s': 1.0}, 1.0, 6.0)):
         assert intent.hold_until_next(other, 3.5, 6.0) == other
+
+
+def test_waypoint_wins_and_is_clamped():
+    d = intent.normalise({'linear': 0.0, 'turn_deg': 90, 'distance_m': 1.0,
+                          'head_deg': 400, 'travel_m': 5.0}, 1.0, 6.0)
+    assert d['travel_m'] == intent.MAX_TRAVEL_M and d['head_deg'] == 180.0
+    assert d['turn_deg'] == 0.0 and d['distance_m'] == 0.0
+    assert d['linear'] == intent.WAYPOINT_PACE_DEFAULT and d['angular'] == 0.0
+    d = intent.normalise({'head_deg': 30, 'travel_m': 0.005}, 1.0, 6.0)
+    assert d['travel_m'] == 0.0 and d['head_deg'] == 0.0      # too short: no waypoint
+    d = intent.normalise({'head_deg': -20, 'travel_m': 0.8, 'linear': -0.5}, 1.0, 6.0)
+    assert d['linear'] == 0.5                                  # always forward

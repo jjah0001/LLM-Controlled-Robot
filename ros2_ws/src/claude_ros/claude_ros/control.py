@@ -50,6 +50,10 @@ class ControlLimits:
     drive_decel: float = 0.4          # m/s^2 planned when easing off before a fixed distance
     heading_hold_gain: float = 1.5    # rad/s of steering per rad of drift on a fixed distance
     max_heading_hold: float = 0.3     # rad/s cap on that steering
+    steer_gain: float = 1.5           # rad/s of steering per rad off a waypoint's heading
+    max_steer: float = 0.8            # rad/s cap on that steering while rolling
+    spin_above: float = math.radians(60.0)  # waypoint further off than this: turn in place first
+    roll_below: float = math.radians(45.0)  # ...and start rolling again once within this
 
 
 @dataclass
@@ -60,6 +64,8 @@ class Intent:
     turn: float = 0.0       # rad to turn in place, then stop (+ = left); 0 = no fixed turn
     distance: float = 0.0   # m to drive straight, then stop (+ = forward); 0 = no fixed distance
     stop_distance: float = 0.0  # m: Claude's chosen stop_distance for this intent; 0 = default
+    head: float = 0.0       # waypoint: rad to steer to, relative to the heading at the start
+    travel: float = 0.0     # waypoint: m to travel along the way; 0 = no waypoint
     reason: str = ''
 
 
@@ -149,6 +155,33 @@ def drive_remaining(intent: Intent, driven: float) -> float:
     return abs(intent.distance) - math.copysign(1.0, intent.distance) * driven
 
 
+def steer_to(state: ControllerState, intent: Intent, limits: ControlLimits):
+    """(v, w, flags) for a waypoint: roll along a smooth curve onto ``intent.head``.
+
+    The robot keeps moving forward while it steers, slowing in the curve and easing off
+    only near the end of the leg, so a new waypoint arriving before then just bends the
+    path instead of stopping the robot. Only a waypoint far behind the robot's heading
+    makes it turn in place first; it starts rolling again before it is lined up.
+    """
+    error = math.atan2(math.sin(intent.head - state.turned),
+                       math.cos(intent.head - state.turned))
+    remaining = intent.travel - state.driven
+    if remaining <= limits.drive_tolerance:
+        return 0.0, 0.0, ['waypoint_reached']
+    spinning = abs(state.linear) < 1e-3 and abs(state.angular) > 1e-3
+    if abs(error) > limits.spin_above or (spinning and abs(error) > limits.roll_below):
+        rate = clamp(limits.steer_gain * abs(error), limits.min_turn_rate,
+                     abs(clamp(intent.angular, -1.0, 1.0)) * limits.max_angular
+                     or 0.5 * limits.max_angular)
+        return 0.0, math.copysign(rate, error), ['turning_to_waypoint']
+    speed = abs(clamp(intent.linear, -1.0, 1.0)) * limits.max_linear
+    speed *= max(0.35, math.cos(error))                     # ease off in a tight curve
+    speed = min(speed, max(limits.min_drive_speed,
+                           math.sqrt(2.0 * limits.drive_decel * remaining)))
+    w = clamp(limits.steer_gain * error, -limits.max_steer, limits.max_steer)
+    return speed, w, []
+
+
 def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlLimits,
          now: float, dt: float) -> ControllerState:
     """Advance the controller one tick and return the new state."""
@@ -159,6 +192,9 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
         v_target = w_target = 0.0
         if intent.expires_at > 0.0:
             flags.append('intent_expired')
+    elif intent.travel:
+        v_target, w_target, extra = steer_to(state, intent, limits)
+        flags += extra
     elif intent.turn:
         # Fixed turn: in place, slowing so it can stop at the target angle without overshoot.
         v_target = 0.0

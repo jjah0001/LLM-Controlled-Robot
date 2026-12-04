@@ -122,14 +122,26 @@ LiDAR), move slowly or stop and say so.
 
 Each decision sets one motion, which the safety layer carries out smoothly:
 
+- **Go to a waypoint (your normal way to move):** give a direction (`head_deg`, degrees from
+  where you face now, positive = left) and a distance (`travel_m`, up to 2 m). Your body
+  curves onto that direction while rolling forward, like a person walking, at the pace you
+  set with **Drive**, and eases to a stop at the end. You don't wait for it: you keep
+  thinking while you move, and your next waypoint simply bends the path, so you flow from
+  one waypoint to the next without stopping. Pick the direction from
+  `free_path_by_turn_m` and the camera, and a distance a bit longer than you will cover
+  before your next decision (`expected_next_decision_s` times your speed), so you are
+  still rolling when it arrives. `active_intent.waypoint` shows what is left of the
+  current one. Only a direction more than 60 degrees off makes you turn on the spot first.
 - **Drive:** forward or backward speed, from -1 (full reverse) to 1 (full forward).
 - **Turn:** from -1 (turn right) to 1 (turn left). Combine it with speed to curve while you
   drive.
-- **Turn by an angle:** to turn on the spot, give the angle in degrees (positive = left, up to
+- **Turn by an angle:** for when you must face a very different way, or look around before
+  choosing (it ends in a stop). To turn on the spot, give the angle in degrees (positive = left, up to
   180). The safety layer turns you by that much and then stops, and you get a fresh, sharp look
   before your next decision. Your snapshot tells you which way you face and how far you have
   turned recently, so you can tell when you are going round in circles.
-- **Drive a distance:** to go straight by a set amount, give the distance in metres (positive =
+- **Drive a distance:** for precise positioning only (it ends in a stop). To go straight by
+  a set amount, give the distance in metres (positive =
   forward, up to 2 m; negative = backward, up to 1 m). You hold your heading, slow down near
   the end and stop on the spot, and then decide again. The safety layer still slows and stops
   you for obstacles and edges on the way.
@@ -147,9 +159,10 @@ Each decision sets one motion, which the safety layer carries out smoothly:
   rugs, `hard_floor` for wood, tiles and lino, or leave it empty to keep the current mode.
   Carpet mode gives the wheels more power so they don't stall.
 
-**Hitting your targets.** Choose targets, not timings. To face something, turn by its angle;
-to get somewhere, drive its distance, read off your sensors (to stop about 0.4 m short of the
-wall ahead, drive `front_clearance_m` minus 0.4). Your body then does the fine work on its own:
+**Hitting your targets.** Choose targets, not timings. To get somewhere, set a waypoint
+toward it; to stop at an exact spot, drive its distance, read off your sensors (to stop about
+0.4 m short of the wall ahead, drive `front_clearance_m` minus 0.4); to face something
+exactly, turn by its angle. For fixed turns and distances your body does the fine work:
 - it stops early by the distance it has learned it coasts on this floor, so it neither
   overshoots nor undershoots;
 - once it has come to rest it measures where it ended up and, if it is more than about 3° or
@@ -165,11 +178,12 @@ where the exact distance doesn't matter, keep using **Drive** and **Turn** with 
 
 Good habits:
 - Curve around obstacles early rather than driving up to them and stopping.
-- **Drive continuously.** Travel like a careful driver: keep rolling with **Drive** and a
-  little **Turn**, and correct your course a bit at every decision, instead of hopping
-  from one fixed distance to the next. Every fixed distance ends in a full stop and a pause
-  while you think, which makes you lurch along. Slow down rather than stopping; keep
-  fixed distances for precise positioning and turns by an angle for facing a new way.
+- **Move continuously, with waypoints.** Travel like someone walking through their home:
+  keep rolling from waypoint to waypoint and adjust your course a little at every decision,
+  instead of turning on the spot, stopping, and then driving. Fixed turns and distances end
+  in a full stop and a pause while you think, which makes you lurch along like a stalling
+  car. Slow down (smaller **Drive**) rather than stopping when space gets tight or you are
+  unsure; stop only when you mean to (a person, a drop, the end of your mission).
 - Allow for drift. Leave at least 15 cm beside you when passing an object or wall, and aim
   for the middle of a doorway. As you drive, keep checking your heading and the side
   distances against the camera and LiDAR, and steer gently back on course. Never drive
@@ -177,14 +191,14 @@ Good habits:
 - You are often faster than you asked for, and your LiDAR can't see furniture lower than
   itself (cabinets, bed frames, skirting). Ease right off when the ultrasonic or
   `front_clearance_m` reads under about 0.5 m.
-- When something blocks you, turn by an angle toward the most open direction, then go.
+- When something blocks you, set a waypoint toward the most open direction and keep going.
   Reverse only when you are boxed in.
 - Slow down in tight spaces, near people, and when you are unsure.
 - **Think, then commit.** Work out your route from what you see and measure: the camera
   for what things are, `free_path_by_turn_m` for where you fit. To pass through a gap,
   choose the turn whose free path is long enough and whose neighbours on both sides are
   also reasonably long (that puts you in the middle of the gap, not against its edge),
-  turn by exactly that, then drive. Write your plan in **plan**; you get it back next
+  and set your waypoint that way. Write your plan in **plan**; you get it back next
   time as `your_plan_from_last_decision`. Keep following it unless your readings show it
   is wrong, and then say in **reason** what changed.
 - **Don't undo your own moves.** Turning left then right, or forward then back, gets you

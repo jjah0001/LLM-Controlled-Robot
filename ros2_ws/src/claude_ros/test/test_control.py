@@ -224,3 +224,38 @@ def test_overspeed_holds_a_creep_instead_of_stalling():
     blocked = c.Perception(front=0.2, front_known=True, front_closing=4.0 * cap)
     state, _ = _run(c.Intent(linear=1.0, expires_at=100.0), blocked, 1.0, state=state)
     assert state.linear == 0.0
+
+
+def _leg(head_deg, travel, linear=0.6):
+    return c.Intent(linear=linear, head=math.radians(head_deg), travel=travel, expires_at=100.0)
+
+
+def test_waypoint_rolls_and_steers_at_once_without_stopping():
+    state, trace = _run(_leg(30, 1.0), CLEAR, 20.0)
+    moving = [s for s in trace if 'waypoint_reached' not in s.flags]
+    # From the first moments it rolls forward and curves left together: no spin, no stop.
+    assert all(s.linear > 0.0 for s in moving[5:])
+    assert trace[5].angular > 0.0 and trace[5].linear > 0.0
+    assert abs(state.turned - math.radians(30)) < math.radians(3)
+    assert abs(state.driven - 1.0) < 0.03 and state.linear == 0.0
+
+
+def test_waypoint_behind_turns_in_place_then_rolls_before_lined_up():
+    state, trace = _run(_leg(120, 0.5), CLEAR, 15.0)
+    assert trace[3].linear == 0.0 and 'turning_to_waypoint' in trace[3].flags
+    first_roll = next(s for s in trace if s.linear > 0.0)
+    assert math.radians(60) < first_roll.turned < math.radians(120)
+    assert abs(state.turned - math.radians(120)) < math.radians(4)
+
+
+def test_a_new_waypoint_bends_the_path_without_stopping():
+    state, first = _run(_leg(0, 1.0), CLEAR, 3.0)
+    # The next decision arrives mid-leg; the node restarts turned/driven for the new leg.
+    state = c.ControllerState(linear=state.linear, angular=state.angular)
+    state, second = _run(_leg(-25, 1.0), CLEAR, 3.0, state=state, t0=3.0)
+    assert all(s.linear > 0.0 for s in first[5:] + second)
+
+
+def test_waypoint_still_obeys_the_safety_layer():
+    state, _ = _run(_leg(0, 2.0), c.Perception(front=0.2, front_known=True, rear_known=True), 2.0)
+    assert state.linear == 0.0 and 'blocked_front' in state.flags

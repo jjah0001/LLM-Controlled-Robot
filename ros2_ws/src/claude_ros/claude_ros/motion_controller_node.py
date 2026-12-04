@@ -36,6 +36,7 @@ from claude_ros import calibration as cal_mod, control, intent as intent_mod, pe
 BLOCKING_FLAGS = ('blocked', 'emergency', 'cliff', 'no_forward', 'no_rear', 'no_cliff')
 CLOSING_WINDOW_S = 0.3      # front clearance history used to measure the approach speed
 MAX_CLOSING_MPS = 2.0       # faster than this between scans: a different object, not motion
+WAYPOINT_TIMEOUT_S = 20.0   # a waypoint leg that hasn't finished by then stops
 
 
 def closing_speed(history) -> float | None:
@@ -390,6 +391,15 @@ class MotionController(Node):
                 self._goal.key = self._profile
                 self._goal.key_heading, self._goal.key_odom = self._heading, self._odom
             self._start_move(now, turn, abs(d['angular']), d['duration_s'])
+        elif d['travel_m']:
+            # A waypoint: the body curves onto the heading while rolling. Not a goal: the
+            # agent keeps deciding meanwhile, and its next waypoint just bends the path.
+            # It ends by itself after travel_m; the expiry only stops a leg that can't get
+            # there (blocked) once the agent has gone quiet.
+            self._begin_intent(control.Intent(
+                linear=d['linear'], head=math.radians(d['head_deg']), travel=d['travel_m'],
+                expires_at=now + WAYPOINT_TIMEOUT_S, stop_distance=self._stop_choice,
+                reason=d['reason']))
         elif d['distance_m']:
             self._goal = Goal('drive', d['distance_m'], self._odom, reason=d['reason'])
             if fresh:
@@ -680,6 +690,12 @@ class MotionController(Node):
             'driven_m': round(self._state.driven, 2),
             'reason': self._intent.reason,
         }
+        if self._intent.travel and now < self._intent.expires_at:
+            off = self._intent.head - self._state.turned
+            summary['active_intent']['waypoint'] = {
+                'heading_still_to_turn_deg': round(math.degrees(math.atan2(
+                    math.sin(off), math.cos(off)))),
+                'travel_left_m': round(max(0.0, self._intent.travel - self._state.driven), 2)}
         goal = self._goal
         if goal is not None:
             so_far = self._progress(goal) - goal.start

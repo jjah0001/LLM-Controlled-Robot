@@ -38,6 +38,18 @@ DECISION_SCHEMA = {
             'description': 'Drive straight by this many metres and then stop, -1 (backward) '
                            'to 2 (forward). 0 = no fixed distance; use linear/angular instead.',
         },
+        'head_deg': {
+            'type': 'number',
+            'description': 'Waypoint: the direction to travel, in degrees from where you face '
+                           'now, -180 (right) to 180 (left). Used with travel_m.',
+        },
+        'travel_m': {
+            'type': 'number',
+            'description': 'Waypoint: how far to travel that way, 0 to 2 m. The body curves '
+                           'smoothly onto head_deg while rolling, at about |linear|, and '
+                           'eases to a stop at the end unless your next decision gives a new '
+                           'waypoint first. 0 = no waypoint.',
+        },
         'duration_s': {
             'type': 'number',
             'description': 'How long to keep this motion if no newer decision arrives.',
@@ -72,7 +84,8 @@ DECISION_SCHEMA = {
             'description': 'Switch motor power for this floor type, or empty to keep it.',
         },
     },
-    'required': ['linear', 'angular', 'turn_deg', 'distance_m', 'duration_s', 'stop_distance_m',
+    'required': ['linear', 'angular', 'turn_deg', 'distance_m', 'head_deg', 'travel_m',
+                 'duration_s', 'stop_distance_m',
                  'reason', 'say', 'note', 'floor', 'plan'],
     'additionalProperties': False,
 }
@@ -96,6 +109,9 @@ DRIVE_PACE_MIN = 0.2
 MAX_DRIVE_M = 2.0
 MAX_REVERSE_M = 1.0
 MIN_DRIVE_M = 0.02
+# A waypoint travels at |linear| (default and minimum below) for up to MAX_TRAVEL_M.
+WAYPOINT_PACE_DEFAULT = 0.5
+MAX_TRAVEL_M = 2.0
 # Claude chooses how close the safety layer lets it get, within these bounds (m). The
 # speed-aware emergency stop in control.step still applies whatever it picks.
 STOP_DISTANCE_MIN = 0.15
@@ -116,7 +132,15 @@ def normalise(data: dict, min_duration: float, max_duration: float) -> dict:
     distance = max(-MAX_REVERSE_M, min(MAX_DRIVE_M, _finite(data.get('distance_m'))))
     if abs(distance) < MIN_DRIVE_M:
         distance = 0.0
-    if turn:
+    head = max(-MAX_TURN_DEG, min(MAX_TURN_DEG, _finite(data.get('head_deg'))))
+    travel = max(0.0, min(MAX_TRAVEL_M, _finite(data.get('travel_m'))))
+    if travel < MIN_DRIVE_M:
+        head = travel = 0.0
+    if travel:
+        # A waypoint wins over a fixed turn or distance: it is the smooth way to move.
+        pace = max(DRIVE_PACE_MIN, abs(linear)) if linear else WAYPOINT_PACE_DEFAULT
+        linear, angular, turn, distance = pace, 0.0, 0.0, 0.0
+    elif turn:
         rate = max(TURN_RATE_MIN, abs(angular)) if angular else TURN_RATE_DEFAULT
         linear, angular, distance = 0.0, math.copysign(rate, turn), 0.0
     elif distance:
@@ -129,6 +153,8 @@ def normalise(data: dict, min_duration: float, max_duration: float) -> dict:
         'angular': angular,
         'turn_deg': turn,
         'distance_m': distance,
+        'head_deg': head,
+        'travel_m': travel,
         'duration_s': max(min_duration, min(max_duration,
                                             _finite(data.get('duration_s'), min_duration))),
         'stop_distance_m': stop,
@@ -145,7 +171,8 @@ def hold_until_next(decision: dict, next_decision_s: float, max_duration: float)
     safety layer still slows and stops the robot for obstacles meanwhile.
     """
     moving = decision['linear'] or decision['angular']
-    if not moving or decision['turn_deg'] or decision['distance_m']:
+    if (not moving or decision['turn_deg'] or decision['distance_m']
+            or decision.get('travel_m')):
         return decision
     want = min(max_duration, next_decision_s + 1.0)
     if decision['duration_s'] >= want:
@@ -167,7 +194,7 @@ def plan_of(data: dict) -> str:
 
 def stop_intent(reason: str) -> dict:
     return {'linear': 0.0, 'angular': 0.0, 'turn_deg': 0.0, 'distance_m': 0.0,
-            'duration_s': 0.5, 'stop_distance_m': 0.0, 'reason': reason}
+            'head_deg': 0.0, 'travel_m': 0.0, 'duration_s': 0.5, 'stop_distance_m': 0.0, 'reason': reason}
 
 
 def encode(intent: dict) -> str:
