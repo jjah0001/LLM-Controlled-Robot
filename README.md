@@ -646,14 +646,15 @@ Carpet needs more power than a hard floor, so there are two presets:
 | Setting (`motor_driver` in `config/robot.yaml`) | Default | Meaning |
 |---|---|---|
 | `surface` | `hard_floor` | Active preset: `hard_floor` or `carpet` |
-| `hard_floor_min_duty` | `45` | Minimum duty % on wood, tiles, lino |
-| `carpet_min_duty` | `50` | Minimum duty % on carpet and rugs |
+| `hard_floor_min_duty` | `25` | Minimum duty % on wood, tiles, lino |
+| `carpet_min_duty` | `25` | Minimum duty % on carpet and rugs |
 | `hard_floor_spin_min_duty` | `60` | Minimum duty % for turning on the spot on a hard floor |
 | `carpet_spin_min_duty` | `65` | Minimum duty % for turning on the spot on carpet |
 | `min_duty` | `-1` | Set to 0-100 to override both presets (`-1` = use the preset) |
-| `max_duty` | `100` | Duty % at full speed (lower it to cap power) |
-| `kick_duty` | `100` | Duty % for a short burst when a wheel starts or reverses |
-| `kick_s` | `0` (off) | Length of that burst in seconds. On carpet try `0.15`-`0.3` |
+| `max_duty` | `70` | Duty % at full speed, about 0.5 m/s (lower it to cap power) |
+| `kick_duty` | `75` | Duty % for a short burst when a wheel starts or reverses |
+| `kick_s` | `0.2` | Length of that burst in seconds (`0` = off) |
+| `pwm_hz` | `100` | PWM frequency. At 100 Hz the motors keep turning at low duty, so the robot can creep at about 0.1-0.16 m/s; at 1000 Hz it never went below about 0.2 m/s. Measured speeds are in [CLAUDE.md](CLAUDE.md) |
 | `duty_rise_per_s` | `200` | How fast a wheel's duty may rise, in % per second, so starts are gentle (`0` = no limit). Slowing down and stopping are never delayed |
 | `brake_on_stop` | `true` | Brake the wheels when stopped instead of letting them coast on |
 

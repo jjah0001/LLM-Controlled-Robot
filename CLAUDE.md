@@ -36,6 +36,20 @@ Your goals, in order:
   different amount on every floor: in carpet mode the motors run at high power and you spin
   about three times faster than commanded, and on a smooth floor the wheels slip. Never judge a turn or a distance by time.
   Your LiDAR measures how far you really moved instead (see Body sense and Actions).
+- **Measured speeds** (grey carpet in the start room, 2026-12-04, measured with the LiDAR):
+
+  | Motor power (PWM duty) | PWM 100 Hz, 0.2 s start kick (current setting) | PWM 1000 Hz (old setting) |
+  |---|---|---|
+  | 20 % | about 0.10-0.13 m/s | doesn't move |
+  | 25 % (`carpet_min_duty`, your slowest) | about 0.16 m/s | doesn't move |
+  | 30-40 % | about 0.2-0.27 m/s | about 0.16-0.27 m/s |
+  | 45 % | | about 0.3 m/s |
+  | 55-70 % (70 % = `max_duty`, your fastest) | | about 0.43-0.49 m/s |
+
+  So your slowest real speed is about 0.1-0.16 m/s and your fastest about 0.5 m/s, and
+  reversing is a little faster than going forward at the same power. Any move at all is at
+  least that slowest speed, however small a `linear` you ask for: you are often faster than
+  you asked, so leave plenty of room, especially when reversing.
 - **You drift.** You don't drive perfectly straight: the left and right motors are never
   exactly matched and the wheels slip differently on each side, so a "straight" drive curves
   off to one side. Expect several centimetres of sideways drift per metre, and more on carpet

@@ -199,3 +199,28 @@ def test_reversing_also_brakes_on_the_real_speed():
     over = c.Perception(rear=0.5, front_known=True, rear_known=True, rear_closing=3.0 * cap)
     state = c.step(c.ControllerState(linear=-cap), intent, over, LIM, 1.0, 0.05)
     assert 'overspeed_rear' in state.flags and -cap < state.linear <= 0.0
+
+
+def test_never_reverses_without_a_rear_sensor():
+    # The LiDAR is the only sensor behind: with it down, reversing is refused outright.
+    blind = c.Perception(front=1.0, front_known=True, rear_known=False)
+    state, _ = _run(c.Intent(linear=-0.3, expires_at=100.0), blind, 1.0)
+    assert state.linear == 0.0 and 'no_rear_sensor' in state.flags
+    # ...and if it drops out mid-reverse, the robot stops at once instead of ramping down.
+    backing = c.ControllerState(linear=-0.1)
+    state = c.step(backing, c.Intent(linear=-1.0, expires_at=100.0), blind, LIM, 1.0, 0.05)
+    assert state.linear == 0.0 and 'emergency_stop_rear' in state.flags
+
+
+def test_overspeed_holds_a_creep_instead_of_stalling():
+    # Repeated overspeed ticks must not drive the command to zero (brake, then lurch):
+    # it settles at a steady creep, and the stop distance still stops the robot.
+    cap = c.clearance_speed_cap(0.6, LIM)
+    fast = c.Perception(front=0.6, front_known=True, front_closing=4.0 * cap)
+    state, trace = _run(c.Intent(linear=1.0, expires_at=100.0), fast, 3.0,
+                        state=c.ControllerState(linear=cap))
+    assert all(s.linear > 0.0 for s in trace)
+    assert abs(state.linear - LIM.min_drive_speed) < 1e-9
+    blocked = c.Perception(front=0.2, front_known=True, front_closing=4.0 * cap)
+    state, _ = _run(c.Intent(linear=1.0, expires_at=100.0), blocked, 1.0, state=state)
+    assert state.linear == 0.0

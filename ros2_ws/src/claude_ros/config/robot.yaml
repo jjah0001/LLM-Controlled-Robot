@@ -90,29 +90,29 @@ claude_agent:
 
 motor_driver:
   ros__parameters:
-    max_wheel_speed_mps: 0.30     # wheel speed at 100% duty; calibrate on the floor
+    max_wheel_speed_mps: 0.50     # wheel speed at max_duty; calibrate on the floor
     track_width_m: 0.135          # left to right wheel centres (front-rear wheel centres: 0.115)
     # Motor power (PWM duty %). Wheel commands map onto min_duty..max_duty, so min_duty is
     # the power at the slowest speed. Raise it if the wheels stall (e.g. on carpet).
     # Change live:  ros2 param set /motor_driver surface carpet
     surface: hard_floor           # hard_floor | carpet (Ratangga can also switch this itself)
-    # Measured with tools/find_min_duty.py on 2026-12-02: on carpet the robot still moved at
-    # 45 % and stalled at 40 %, so carpet = 45 + 5. Hard floor needs less than carpet; 45 is
-    # an estimate until it is measured there too (surface:=hard_floor).
-    hard_floor_min_duty: 45.0
-    carpet_min_duty: 50.0
+    # 100 Hz PWM plus a start kick lets the motors creep at low duty. Measured speeds per
+    # duty are in the repo's CLAUDE.md ("Measured speeds"). Hard floor is not measured yet.
+    hard_floor_min_duty: 25.0
+    carpet_min_duty: 25.0
     # Turning on the spot drags the wheels sideways and needs more power. These apply only
-    # when the sides turn opposite ways. Carpet, measured with 45 deg turns on 2026-12-02:
-    # 55 % stalled, 60 % ended 7 deg short (its slow corrections stalled), 65 % hit +/-48 deg.
-    # Hard floor is not measured yet (tools/find_min_duty.py --turn, surface:=hard_floor).
+    # when the sides turn opposite ways. Carpet, measured with 45 deg turns on 2026-12-02 at
+    # 1000 Hz: 55 % stalled, 60 % ended 7 deg short (its slow corrections stalled), 65 % hit
+    # +/-48 deg. Hard floor is not measured yet (tools/find_min_duty.py --turn).
     hard_floor_spin_min_duty: 60.0
     carpet_spin_min_duty: 65.0
     min_duty: -1.0                # >= 0 overrides both presets
-    max_duty: 100.0
+    max_duty: 70.0                # about 0.5 m/s; more is faster than this robot needs indoors
     deadband: 0.02                # wheel commands below this fraction -> motor off
-    kick_duty: 100.0              # % duty for a short burst when a wheel starts or reverses
-    kick_s: 0.0                   # burst length in s; 0 = off (carpet: try 0.15-0.3)
-    pwm_hz: 1000.0
+    kick_duty: 75.0               # % duty for a short burst when a wheel starts or reverses
+    kick_s: 0.2                   # burst length in s; 0 = off. Gets the wheels turning from
+                                  # rest so min_duty can stay low enough to creep
+    pwm_hz: 100.0                 # low frequency: the motors keep turning at low duty
     cmd_timeout_s: 0.5
     invert_left: false
     invert_right: false

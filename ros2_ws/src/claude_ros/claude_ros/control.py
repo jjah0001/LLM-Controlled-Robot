@@ -200,22 +200,31 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
         # Speed governor: the cap above is in commanded m/s, but the motors may really be
         # running much faster. If the LiDAR sees the gap closing faster than the cap allows,
         # scale the command down by the same ratio.
+        # Never below a creep, though: the motors can't go slower than min_duty allows, so
+        # cutting further only drops the wheels into the deadband, where they brake to a
+        # dead stop and then lurch off again (stop-go like a stalling car). Stopping is the
+        # job of the stop distance and the emergency stop, which use the real speed.
         real = p.front_closing
         if (v_target > 0.0 and p.front is not None and real is not None
                 and real > cap + limits.overspeed_margin):
-            v_target = min(v_target, max(0.0, state.linear) * cap / real)
+            v_target = min(v_target, max(limits.min_drive_speed,
+                                         max(0.0, state.linear) * cap / real))
             flags.append('overspeed_front')
     elif v_target < 0.0:
-        # Reversing without a rear sensor is allowed only at a crawl.
-        cap = clearance_speed_cap(p.rear, limits) if p.rear_known else 0.3 * limits.max_linear
-        if p.rear_known and cap < -v_target:
+        # Never reverse blind: the LiDAR is the only sensor behind, and with every motor
+        # command at min_duty or more, even a "crawl" really moves faster than commanded.
+        cap = clearance_speed_cap(p.rear, limits) if p.rear_known else 0.0
+        if not p.rear_known:
+            flags.append('no_rear_sensor')
+        elif cap < -v_target:
             flags.append('blocked_rear' if cap == 0.0 else 'slowing_rear')
         v_target = max(v_target, -cap)
         # The same speed governor as going forward, on the gap behind.
         real = p.rear_closing
         if (v_target < 0.0 and p.rear is not None and real is not None
                 and real > cap + limits.overspeed_margin):
-            v_target = max(v_target, min(0.0, state.linear) * cap / real)
+            v_target = max(v_target, min(-limits.min_drive_speed,
+                                         min(0.0, state.linear) * cap / real))
             flags.append('overspeed_rear')
 
     # Edges: no travel toward a drop, and no travel at all if the cliff sensors are silent.
@@ -256,10 +265,10 @@ def step(state: ControllerState, intent: Intent, p: Perception, limits: ControlL
         if p.front <= limits.hard_stop_distance + stopping_distance(real, limits):
             v = 0.0
             flags.append('emergency_stop_front')
-    if v < 0.0 and p.rear is not None and (
+    if v < 0.0 and (not p.rear_known or p.rear is not None and (
             p.rear <= limits.hard_stop_distance
-            + stopping_distance(max(-v, p.rear_closing or 0.0), limits)):
-        v = 0.0
+            + stopping_distance(max(-v, p.rear_closing or 0.0), limits))):
+        v = 0.0     # also when the rear sensor drops out mid-reverse: stop now, don't ramp
         flags.append('emergency_stop_rear')
     if v > 0.0 and edge_ahead:
         v = 0.0

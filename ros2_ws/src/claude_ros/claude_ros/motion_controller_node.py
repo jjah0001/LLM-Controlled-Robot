@@ -33,7 +33,7 @@ from std_msgs.msg import String
 
 from claude_ros import calibration as cal_mod, control, intent as intent_mod, perception
 
-BLOCKING_FLAGS = ('blocked', 'emergency', 'cliff', 'no_forward', 'no_cliff')
+BLOCKING_FLAGS = ('blocked', 'emergency', 'cliff', 'no_forward', 'no_rear', 'no_cliff')
 CLOSING_WINDOW_S = 0.3      # front clearance history used to measure the approach speed
 MAX_CLOSING_MPS = 2.0       # faster than this between scans: a different object, not motion
 
