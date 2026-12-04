@@ -324,10 +324,13 @@ stop the robot when you're not using it.
    ros2 launch claude_ros robot.launch.py
    ```
    Each decision appears in the log as a line from `claude_agent`, such as
-   `[1.8s] lin=+0.40 ang=+0.10 for 4.0s | Heading for the open doorway` (the first number is
-   how long Claude took to decide), or `[3.1s] drive +0.40m at 0.40 | ...` and
-   `turn +90deg ...` for a fixed distance or turn, along with anything Ratangga says or
-   remembers. A `No fresh /perception/summary` warning in the first second is normal while the
+   `[2.4s] go +20deg 0.80m at 0.30 stop@0.30m | Curving left past the cabinet toward the door`
+   (the first number is how long Claude took to decide). `go` is a waypoint, Ratangga's
+   normal way to move: it curves onto that direction while rolling and keeps going while
+   Claude thinks about the next one, so it doesn't stop between decisions. You may also see
+   `drive +0.40m ...` or `turn +90deg ...` (a fixed distance or turn, which ends in a stop)
+   and `lin=+0.40 ang=+0.10 for 4.0s` (open-ended driving), followed by a `Plan:` line with
+   what it means to do next, and anything Ratangga says or remembers. A `No fresh /perception/summary` warning in the first second is normal while the
    sensors start up. Press
    **Ctrl+C** to stop it: the motors stop straight away.
 
@@ -348,6 +351,13 @@ Useful options, added to the end of the launch line:
 
 All the settings are in `ros2_ws/src/claude_ros/config/robot.yaml`. To change Ratangga's
 personality and rules, edit [CLAUDE.md](CLAUDE.md). Both take effect the next time you launch.
+
+Ratangga decides its own route from what it sees and measures, so keep the mission to the
+goal ("Leave this room through its doorway, then stop just past the threshold and say you
+have left the room") rather than directions. It remembers what it learns in
+`~/.ros/robot_memory/notes.jsonl`, one note per line. If it remembers something wrong (for
+example, it says it got somewhere it didn't), edit or delete that line before the next run,
+or delete the file to make it forget everything.
 
 ## GPIO setup (motors and sensors)
 
@@ -652,7 +662,7 @@ Carpet needs more power than a hard floor, so there are two presets:
 | `carpet_spin_min_duty` | `65` | Minimum duty % for turning on the spot on carpet |
 | `min_duty` | `-1` | Set to 0-100 to override both presets (`-1` = use the preset) |
 | `max_duty` | `70` | Duty % at full speed, about 0.5 m/s (lower it to cap power) |
-| `kick_duty` | `75` | Duty % for a short burst when a wheel starts or reverses |
+| `kick_duty` | `60` | Duty % for a short burst when a wheel starts or reverses |
 | `kick_s` | `0.2` | Length of that burst in seconds (`0` = off) |
 | `pwm_hz` | `100` | PWM frequency. At 100 Hz the motors keep turning at low duty, so the robot can creep at about 0.1-0.16 m/s; at 1000 Hz it never went below about 0.2 m/s. Measured speeds are in [CLAUDE.md](CLAUDE.md) |
 | `duty_rise_per_s` | `200` | How fast a wheel's duty may rise, in % per second, so starts are gentle (`0` = no limit). Slowing down and stopping are never delayed |

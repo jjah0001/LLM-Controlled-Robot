@@ -39,7 +39,10 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
 ```
 
 - **Decision** (`claude_ros/intent.py`): `{"linear": -1..1, "angular": -1..1, "turn_deg",
-  "distance_m", "duration_s", "stop_distance_m", "reason", "say", "note", "floor"}`. Motion values are fractions of the
+  "distance_m", "head_deg", "travel_m", "duration_s", "stop_distance_m", "reason", "say",
+  "note", "floor", "plan"}`. `plan` is handed back in the next request as
+  `your_plan_from_last_decision`, and each history entry gets a `then` (flags, clearance and
+  heading after it) so Claude sees what its last move led to. Motion values are fractions of the
   controller's `max_linear` / `max_angular` (`angular > 0` = turn left) and go to
   `/claude/intent`; `say` goes to
   `/claude/say`; `note` is saved to memory. Claude's reply is constrained to this schema with
@@ -55,9 +58,24 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
   real time between open-ended decisions (`expected_next_decision_s` in Claude's input) and
   `intent.hold_until_next` stretches open-ended motion to cover it, so the robot doesn't
   stop between decisions.
+- Claude's input includes `free_path_by_turn_m` (`perception.free_path_by_turn`): for each
+  turn from -170 to +180 degrees in 10 degree steps, the free distance straight ahead after
+  turning in place by that much, through the same corridor the safety layer checks
+  (`corridor_clearance`, which ignores points in the side margin that are level with the
+  body). It finds gaps the eight 45 degree sectors are too coarse to show.
 - `stop_distance_m` (0.15-0.6 m, 0 = `stop_distance` from `robot.yaml`) is Claude's choice of
   how close the safety layer lets it get, per decision; `control.limits_for` moves the
   slow-down zone with it. The speed-aware emergency stop applies whatever it chooses.
+- A non-zero `travel_m` (0..2) with `head_deg` (-180..180) is a **waypoint**, the normal way
+  to move. `control.steer_to` steers toward `head_deg` (relative to the heading when the
+  intent began, measured by LiDAR scan matching) at `steer_gain` while rolling at `|linear|`
+  (default 0.5), slowed by `cos(error)`, and tapers to a stop over the last of `travel_m`
+  (dead-reckoned odometry, so legs are kept short). Only an error over `spin_above` (60
+  degrees) turns in place first; it starts rolling again below `roll_below` (45 degrees). It
+  is not a goal: the agent keeps deciding while it moves, and the next waypoint restarts the
+  leg without stopping. A leg that hasn't finished after `WAYPOINT_TIMEOUT_S` stops. The
+  summary's `active_intent.waypoint` shows the heading and distance left. A waypoint wins
+  over `turn_deg` / `distance_m`.
 - A non-zero `turn_deg` (-180..180) is a fixed turn: in place, at `|angular|` (default 0.5).
   A non-zero `distance_m` (-1..2) is a fixed distance: straight, at `|linear|` (default 0.4),
   holding the heading it started on (`heading_hold_gain`). Both are **goals**: they slow near
@@ -196,7 +214,9 @@ Most important on a new robot:
 - Real speed: every non-zero wheel command gets at least `min_duty`, so the robot can move
   several times faster than commanded. The motion controller measures the real approach speed
   from successive readings (`motion_controller_node.closing_speed`): ahead from the LiDAR and
-  the ultrasonic (the faster of the two), behind from the LiDAR. In either direction of travel
+  the ultrasonic (the faster of the two), behind from the LiDAR. It isn't measured while the
+  robot turns faster than `TURNING_RADPS`, because the nearest thing ahead then jumps between
+  objects and reads as a fast approach (false emergency stops in curves). In either direction of travel
   `control.step` scales the command down when that speed exceeds the clearance cap
   (`overspeed_front` / `overspeed_rear`), and the emergency stop fires at `hard_stop_distance`
   plus `stopping_distance(max(commanded, measured))` (`reaction_time_s`, `brake_decel`). Where
