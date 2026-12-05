@@ -117,6 +117,25 @@ motor_driver:
     invert_left: false
     invert_right: false
 
+mapper:                         # builds the map shown on the dashboard (mapper_node.py)
+  ros__parameters:
+    # The LiDAR mounting (lidar_yaw_offset_deg, ...) is copied from motion_controller above
+    # by robot.launch.py: don't set it here.
+    resolution_m: 0.05            # map cell size
+    size_m: 30.0                  # the map covers 30 x 30 m around the start
+    max_range_m: 6.0              # LiDAR returns used up to this range
+    update_rate_hz: 4.0           # scans put on the map per second
+    publish_rate_hz: 1.0          # map sent to the dashboard per second
+    scan_matching: true           # line each scan up with the map (fixes odometry drift)
+    max_turn_rate_for_mapping: 1.0  # rad/s: scans taken while spinning faster are skipped
+    save_dir: ~/.ros/robot_memory/maps   # "Save map" writes .pgm + .yaml here
+
+camera_preview:                 # small JPEG camera picture for the dashboard, only while watched
+  ros__parameters:
+    fps: 5.0
+    width: 480
+    jpeg_quality: 70
+
 ultrasonic_publisher:
   ros__parameters:
     rate_hz: 15.0

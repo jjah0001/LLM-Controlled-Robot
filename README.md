@@ -4,13 +4,35 @@
 a 360° LiDAR and a front ultrasonic sensor, and it drives smoothly while a local safety layer
 keeps it off walls, people and edges. It runs ROS 2 Jazzy on Ubuntu 24.04.
 
-**New to the robot? Start at [Step 1](#step-1-put-ubuntu-on-the-sd-card) and work down.**
+You watch and command it from a **laptop**: one command there starts the robot and opens
+the dashboard. You give it missions in plain words ("Find a ball"), watch the map it builds as
+it drives (like a robot vacuum app), see its camera and sensors and what Claude decides, and
+stop it with one button.
+
+[![The dashboard: missions, the map Ratangga builds as it drives, its camera, sensors and decisions. Click for the 1-minute video.](docs/media/dashboard_demo.gif)](docs/media/dashboard_demo.mp4)
+
+*The dashboard, here with the built-in pretend robot. [Watch the 1-minute video with
+explanations (MP4)](docs/media/dashboard_demo.mp4).*
+
+## Where to start
+
 The steps assume you have never used a Raspberry Pi or ROS before, and each one ends with a
-check, so you know it worked before moving on.
+check, so you know it worked before moving on. Skip what you already have:
+
+| What you have already | Start at |
+|---|---|
+| Nothing set up yet: a new robot and a blank SD card | [Step 1](#step-1-put-ubuntu-on-the-sd-card), then work down |
+| **Ubuntu 24.04 Server** is already on the Pi's SD card | [Step 2](#step-2-connect-to-the-pi) (connect), then on |
+| **ROS 2 Jazzy** is already installed on the Pi (`ls /opt/ros` shows `jazzy`) | [Step 4](#step-4-get-and-build-the-robot-code) (robot code), then on |
+| The robot code is already built on the Pi, from before the dashboard existed | [Getting updates](#getting-updates), then [Step 7](#step-7-the-dashboard-on-your-laptop) |
+| The robot works (Step 6) and you want the dashboard | [Step 7](#step-7-the-dashboard-on-your-laptop) |
+| **ROS 2 Jazzy Desktop** is already on your laptop | [Step 7.3](#73-get-the-code-on-the-laptop) |
+| Everything is set up and you just want to use it | [Everyday use](#everyday-use) |
+| You only want to try the dashboard, no robot | [Step 7.2](#72-install-ros-2-jazzy-desktop-on-the-laptop) and [7.3](#73-get-the-code-on-the-laptop), then [7.8](#78-try-it-without-the-robot) |
 
 | | |
 |---|---|
-| **Getting started** | [What you need](#what-you-need) · [Words used](#words-used-in-this-guide) · [How to stop it](#safety-how-to-stop-the-robot) · [1. Ubuntu](#step-1-put-ubuntu-on-the-sd-card) · [2. Connect](#step-2-connect-to-the-pi) · [3. ROS 2 Jazzy](#step-3-install-ros-2-jazzy) · [4. Robot code](#step-4-get-and-build-the-robot-code) · [5. First drive](#step-5-check-the-wiring-and-drive-by-keyboard) · [6. Run Ratangga](#step-6-let-claude-drive) |
+| **Getting started** | [What you need](#what-you-need) · [Words used](#words-used-in-this-guide) · [How to stop it](#safety-how-to-stop-the-robot) · [1. Ubuntu](#step-1-put-ubuntu-on-the-sd-card) · [2. Connect](#step-2-connect-to-the-pi) · [3. ROS 2 Jazzy](#step-3-install-ros-2-jazzy) · [4. Robot code](#step-4-get-and-build-the-robot-code) · [5. First drive](#step-5-check-the-wiring-and-drive-by-keyboard) · [6. Run Ratangga](#step-6-let-claude-drive) · [7. Dashboard](#step-7-the-dashboard-on-your-laptop) · [Everyday use](#everyday-use) |
 | **Hardware setup** | [GPIO](#gpio-setup-motors-and-sensors) · [LiDAR](#lidar-setup-witmotion-d05) · [Camera](#rpi-camera-setup) · [Edge sensors](#edge-sensors-stops-falls) · [Motor power](#motor-power-pwm-and-carpet) |
 | **More** | [CLAUDE.md](CLAUDE.md) (Ratangga's personality and rules) · [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (how the code works) |
 
@@ -28,6 +50,10 @@ check, so you know it worked before moving on.
   the Pi. Use a mains USB-C supply while installing, because it takes a while.
 - A computer (Mac, Windows or Linux) on the **same Wi-Fi** as the robot, and your Wi-Fi name
   and password.
+- For the dashboard ([Step 7](#step-7-the-dashboard-on-your-laptop)): a **laptop with Ubuntu
+  24.04** (installed, or in a virtual machine), on the same Wi-Fi. A phone or tablet can't be
+  used for it: they can't run ROS 2, which the dashboard needs to talk to the robot. You can
+  do everything up to Step 6 without it.
 - An **Anthropic API key**, so Claude can drive. You can make one at
   [console.anthropic.com](https://console.anthropic.com/). Everything up to Step 6 works
   without it.
@@ -59,7 +85,8 @@ Wi-Fi.
 
 ### Safety: how to stop the robot
 
-Press **Ctrl+C** in the terminal that started the robot. The motors stop straight away. If
+Press **STOP** (or **Esc**) on the [dashboard](#step-7-the-dashboard-on-your-laptop), or
+**Ctrl+C** in the terminal that started the robot. The motors stop straight away. If
 that terminal is gone, switch off the motor battery. Keep the wheels off the ground (robot on
 a box) whenever a step says so.
 
@@ -241,13 +268,20 @@ Copy each block in turn and paste it into the SSH window.
    `GPIO looks good.` If it reports a problem, it says how to fix it. See
    [GPIO setup](#gpio-setup-motors-and-sensors) for more.
 
-To get updates later, update this repo and the drivers it pulled in, then rebuild:
+### Getting updates
+
+To get updates later, update this repo and the drivers it pulled in on the Pi, then rebuild:
 ```bash
 cd ~/LLM-Controlled-Robot && git pull
 cd ros2_ws
 vcs import src < robot.repos      # puts each driver at the version this repo expects
 vcs pull src/D05_lidar            # the LiDAR driver follows its main branch
 colcon build --symlink-install --continue-on-error
+```
+If you use the dashboard, update the laptop too (see [Step 7.3](#73-get-the-code-on-the-laptop)):
+```bash
+cd ~/LLM-Controlled-Robot && git pull
+cd ros2_ws && colcon build --symlink-install --packages-up-to claude_ros
 ```
 
 ## Step 5: Check the wiring and drive by keyboard
@@ -306,6 +340,10 @@ Press **Ctrl+C** in both terminals when you're done.
 Then come back to Step 6.
 
 ## Step 6: Let Claude drive
+
+This step runs Ratangga from a terminal on the Pi, which is the simplest way to check that
+everything works. Once it does, [Step 7](#step-7-the-dashboard-on-your-laptop) lets you start
+and command it from a window on your laptop instead.
 
 Before you start, check that the wheels turn the right way (Step 5) and that the LiDAR passed
 its direction check ([LiDAR setup](#lidar-setup-witmotion-d05), step 5). Claude is asked for
@@ -382,6 +420,228 @@ mission). It remembers what it learns in
 `~/.ros/robot_memory/notes.jsonl`, one note per line. If it remembers something wrong (for
 example, it says it got somewhere it didn't), edit or delete that line before the next run,
 or delete the file to make it forget everything.
+
+## Step 7: The dashboard on your laptop
+
+The dashboard is a window on your laptop that shows everything Ratangga is doing and lets you
+command it. It is a ROS 2 program (a node) like the robot's own, so it talks to the robot
+directly over the Wi-Fi. That is also why it needs a laptop with ROS 2: a phone or tablet
+can't run ROS 2.
+
+![The dashboard window](docs/media/dashboard_demo.gif)
+
+[Watch the 1-minute video (MP4)](docs/media/dashboard_demo.mp4) for a tour of everything on
+it.
+
+- **Mission:** type a task and press **Send**, or click a quick button. Its status shows
+  next to it (Working, Done, Could not do it, Waiting for a mission).
+- **STOP** (or the **Esc** key): stops the robot at once and cancels the mission. The robot
+  stays switched on and waits for a new one.
+- **Map:** the floor plan Ratangga builds from its LiDAR as it drives: floor in blue, walls in
+  light blue, what the LiDAR sees right now in red, the route it took in yellow, and the
+  place it started as a green dot. The white circle with the blue arrow is the robot.
+- **Camera**, **Robot** (distances, speed, heading, floor mode, warnings) and **What
+  Ratangga is doing**: every decision Claude makes, with its plan, what it says and what it
+  remembers.
+
+**Where things run:** the robot's programs run on the Pi as before, plus two new ones there:
+the **mapper**, which builds the map, and **camera_preview**, which sends small pictures for
+the dashboard. The dashboard runs on the laptop. ROS 2 launch files can only start programs
+on the computer they run on, so the laptop starts the robot by logging in to the Pi over SSH
+and running `tools/robot_up.sh` there. That's why you set up an SSH key below.
+
+```
+ Laptop                                    Raspberry Pi (robot)
+ ros2 launch claude_ros                    tools/robot_up.sh  ──►  robot.launch.py:
+   dashboard.launch.py  ── SSH starts ──►                          sensors, motors, safety
+   robot:=robot@ratangga.local                                     layer, Claude, mapper,
+                                                                   camera_preview
+ dashboard window  ◄──── ROS 2 topics over Wi-Fi ────►  (map, camera, decisions / missions, STOP)
+```
+
+### 7.1 What you need
+
+- A laptop with **Ubuntu 24.04** (64-bit Intel/AMD, or ARM), on the **same Wi-Fi** as the
+  robot. A normal installation, or a dual boot next to Windows, is easiest.
+- **On Windows or a Mac:** install Ubuntu 24.04 Desktop in a virtual machine (VirtualBox,
+  VMware, or UTM on a Mac) and set its network to **Bridged** (VirtualBox: Settings →
+  Network → Attached to: Bridged Adapter). With the default "NAT" setting, the robot can't
+  see the laptop. WSL on Windows is not recommended: ROS 2 usually can't find the robot from
+  it.
+- The robot set up and working ([Step 6](#step-6-let-claude-drive)).
+
+### 7.2 Install ROS 2 Jazzy Desktop on the laptop
+
+This is the same as [Step 3](#step-3-install-ros-2-jazzy), but on the laptop, and with
+**Desktop** instead of ros-base, because the dashboard needs the graphical parts (Qt and
+RViz). Open a terminal on the laptop (**Ctrl+Alt+T**) and paste each block in turn:
+
+```bash
+sudo apt update && sudo apt install -y locales software-properties-common curl git
+sudo locale-gen en_US en_US.UTF-8
+sudo update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
+export LANG=en_US.UTF-8
+sudo add-apt-repository -y universe
+export ROS_APT_SOURCE_VERSION=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -F "tag_name" | awk -F'"' '{print $4}')
+curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(. /etc/os-release && echo ${UBUNTU_CODENAME:-${VERSION_CODENAME}})_all.deb"
+sudo dpkg -i /tmp/ros2-apt-source.deb
+```
+```bash
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y ros-jazzy-desktop ros-dev-tools     # about 2-3 GB, 10-30 minutes
+echo "source /opt/ros/jazzy/setup.bash" >> ~/.bashrc
+source ~/.bashrc
+sudo rosdep init
+rosdep update
+```
+**Check it works:** `rviz2` opens a window with a grey 3D view. Close it.
+
+### 7.3 Get the code on the laptop
+
+The laptop needs this repository too, for the dashboard. It doesn't need the LiDAR or
+camera drivers, so this is quicker than on the Pi:
+
+```bash
+git clone https://github.com/jjah0001/LLM-Controlled-Robot.git ~/LLM-Controlled-Robot
+cd ~/LLM-Controlled-Robot/ros2_ws
+rosdep install -y --from-paths src --ignore-src --rosdistro jazzy
+colcon build --symlink-install --packages-up-to claude_ros
+echo "source ~/LLM-Controlled-Robot/ros2_ws/install/setup.bash" >> ~/.bashrc
+source ~/.bashrc
+```
+It ends with `3 packages finished`. **Check it works** (no robot needed):
+`ros2 launch claude_ros dashboard.launch.py demo:=true` opens the dashboard with a pretend
+robot in a pretend flat. Click **Explore the house** and watch it map two rooms. Close the
+window to stop it.
+
+### 7.4 Let the laptop and the robot find each other
+
+ROS 2 programs find each other automatically on the same network, as long as both computers
+use the same **ROS_DOMAIN_ID** (a number from 0 to 101; programs with different numbers
+ignore each other, so neighbours' robots don't interfere).
+
+1. See which number the Pi uses. On the Pi (`ssh robot@ratangga.local`):
+   ```bash
+   grep ROS_DOMAIN_ID ~/.bashrc
+   ```
+   If it prints nothing, give it one (any number from 1 to 101, for example 42), and
+   reconnect so it applies:
+   ```bash
+   echo 'export ROS_DOMAIN_ID=42' >> ~/.bashrc
+   ```
+2. Use the **same number** on the laptop:
+   ```bash
+   echo 'export ROS_DOMAIN_ID=42' >> ~/.bashrc     # the Pi's number
+   source ~/.bashrc
+   ```
+3. **Check:** run `ros2 multicast receive` on the laptop, and `ros2 multicast send` on the Pi.
+   The laptop must print a line like `Received from 192.168.1.42:...: 'Hello World!'`. If it
+   doesn't, see the table in
+   [7.9](#79-if-something-goes-wrong).
+
+### 7.5 Log in to the Pi without a password
+
+The laptop starts the robot over SSH, which works only without a password prompt. Do this
+once, on the laptop:
+
+```bash
+ssh-keygen -t ed25519                  # press Enter at every question
+ssh-copy-id robot@ratangga.local       # asks for the Pi's password one last time
+ssh robot@ratangga.local true          # must finish without asking for a password
+```
+
+Recommended: make the robot stop by itself if the laptop's Wi-Fi connection is lost for
+more than 15 seconds. Otherwise it carries on with its mission (its safety layer still
+works) and you can't press STOP. On the Pi:
+```bash
+printf 'ClientAliveInterval 5\nClientAliveCountMax 3\n' | sudo tee /etc/ssh/sshd_config.d/ratangga.conf
+sudo systemctl restart ssh
+```
+
+### 7.6 Start the robot and the dashboard
+
+Switch on the robot (Pi power and motor battery), wait about a minute for the Pi to start,
+and put the robot on the floor. Then, on the laptop:
+
+```bash
+ros2 launch claude_ros dashboard.launch.py robot:=robot@ratangga.local
+```
+
+The robot's log appears in the terminal (lines starting `[robot-2]`), and the dashboard
+opens. Within about 20 seconds the dots at the top turn green: **robot**, **mapper**,
+**Claude** and **camera**. Ratangga waits for a mission: type one and press **Send**.
+
+**To stop:** STOP (or Esc) stops the robot moving. Closing the dashboard window, or pressing
+**Ctrl+C** in the laptop's terminal, also shuts the robot's programs down, and the motors stop.
+Then switch off the motor battery.
+
+| Option, added to the end of the line | What it does |
+|---|---|
+| `robot_args:="surface:=carpet mission:=none"` | Options for the robot, as in [Step 6](#step-6-let-claude-drive). Keep `mission:=none` in it so it waits for a mission from the dashboard |
+| `robot_args:="use_cliff:=true mission:=none"` | Turns on the [edge sensors](#edge-sensors-stops-falls) |
+| `rviz:=true` | Also opens RViz, with the same map, route and LiDAR in 3D |
+| (no `robot:=`) | Only opens the dashboard, for a robot you started on the Pi yourself (Step 6) |
+| `robot:=robot@192.168.1.42` | Uses the Pi's IP address, if `ratangga.local` isn't found |
+
+The map starts where the robot is when it starts, and is new each time. **Save map** keeps a
+copy on the robot (in `~/.ros/robot_memory/maps/`, as `.pgm` + `.yaml` files that RViz and
+other ROS map tools can open). **Save picture…** saves what you see as a PNG on the laptop.
+**Clear map** starts a new one from where the robot is now. Drag the map to move around it,
+scroll to zoom, and click **Follow robot** to keep the robot in the middle again.
+
+### 7.7 Changing what the robot sends
+
+The map settings are under `mapper:` and the camera picture's under `camera_preview:` in
+`ros2_ws/src/claude_ros/config/robot.yaml` (on the Pi). For example, `fps` and `width` under
+`camera_preview:` make the camera picture smoother or lighter on the Wi-Fi. Untick **Show the
+camera** on the dashboard and the robot stops sending pictures altogether. To start the robot
+without a map, add `use_map:=false` to `robot_args`.
+
+### 7.8 Try it without the robot
+
+```bash
+ros2 launch claude_ros dashboard.launch.py demo:=true
+```
+starts a pretend robot and the mapper on the laptop, so you can try every button. The pretend
+robot's sense of motion is a little wrong on purpose, like the real one's, so you can see the
+mapper keep the walls straight anyway. If the real robot is switched on, it refuses to start
+(both would use the same topics). Then give the demo its own domain:
+`ROS_DOMAIN_ID=99 ros2 launch claude_ros dashboard.launch.py demo:=true`.
+
+### 7.9 If something goes wrong
+
+| Problem | Fix |
+|---|---|
+| `Permission denied (publickey,password)` in the terminal | Do [7.5](#75-log-in-to-the-pi-without-a-password). |
+| `Host key verification failed` | Run `ssh robot@ratangga.local` once and type `yes`, then try again. |
+| `Could not resolve hostname ratangga.local` | Use the Pi's IP address: `robot:=robot@192.168.1.42` (your router's app or admin page lists it). |
+| `No such file or directory` for `robot_up.sh` | The Pi's copy of this repo is older or somewhere else: [Getting updates](#getting-updates) on the Pi, or give `robot_repo:=/path/to/LLM-Controlled-Robot`. |
+| `Ratangga is already running on ...` | It was started on the Pi already. The dashboard shows it anyway; stop it on the Pi with Ctrl+C when you're done. |
+| The robot starts (its log scrolls) but all the dots stay grey and the window says "No word from the robot yet" | The laptop can't hear the robot over ROS 2. Check [7.4](#74-let-the-laptop-and-the-robot-find-each-other): the same `ROS_DOMAIN_ID` on both (`echo $ROS_DOMAIN_ID`), and the multicast check. If the check fails, turn off "AP isolation" / "client isolation" in your router, don't use a guest network, use **Bridged** networking in a virtual machine, and if the laptop's firewall is on (`sudo ufw status`), allow your network: `sudo ufw allow from 192.168.1.0/24` (your network's addresses). |
+| robot and mapper are green, camera stays grey | `use_camera:=false`, or the camera isn't working: see [RPi Camera setup](#rpi-camera-setup). |
+| **Claude** stays grey | The robot was started with `use_agent:=false`. Missions need Claude. |
+| `mapper` stays grey | The LiDAR isn't running (see [LiDAR setup](#lidar-setup-witmotion-d05)), or `use_map:=false`. |
+| The map looks smeared or doubled | The LiDAR orientation in `robot.yaml` is wrong ([LiDAR setup](#lidar-setup-witmotion-d05), step 5), or the robot was turned by hand. **Clear map** to start again. |
+| `ModuleNotFoundError: No module named 'python_qt_binding'` | The laptop has ros-base instead of Desktop: `sudo apt install ros-jazzy-desktop`. |
+| `could not connect to display` | Run the dashboard in the laptop's own desktop, not over SSH. |
+
+## Everyday use
+
+Once everything is set up:
+
+1. Switch on the Pi's power bank and the motor battery. Wait about a minute.
+2. Put Ratangga on the floor, away from stairs unless the
+   [edge sensors](#edge-sensors-stops-falls) are fitted.
+3. On the laptop:
+   ```bash
+   ros2 launch claude_ros dashboard.launch.py robot:=robot@ratangga.local
+   ```
+   On carpet, add `robot_args:="surface:=carpet mission:=none"`.
+4. Type a mission and press **Send**. **STOP** or **Esc** stops it at any time.
+5. When you're done, close the dashboard, then switch off the motor battery.
+
+Without the laptop, start it on the Pi as in [Step 6](#step-6-let-claude-drive) and give
+missions with `ros2 run claude_ros mission`.
 
 ## GPIO setup (motors and sensors)
 

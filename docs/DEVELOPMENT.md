@@ -130,11 +130,55 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
   which way it faces and whether it is going round in circles.
 - Safety lives only in `claude_ros/control.py`; prompts are not a safety mechanism.
 
+### Map and dashboard
+
+```
+ robot (Pi)                                                      laptop (ROS 2 Jazzy Desktop)
+ motion_controller ── /odom ──► mapper ── /map, /mapper/pose, ──►  dashboard (Qt window)
+ /scan ──────────────────────►  (4 Hz)    /mapper/path, /mapper/scan    │  rviz2 (optional)
+ camera ─ /camera/image_raw ─► camera_preview ─ /camera/preview/compressed ─►│
+ claude_agent ─ /claude/decision, say, note, mission_status ──────────────►│
+             ◄─ /claude/mission, /claude/intent (STOP), /motor_driver/surface ┘
+```
+
+- `motion_controller_node` publishes `/odom` (frame `odom` → `base_link`): the position is
+  integrated from its LiDAR-measured heading and odometer (`_publish_odom`, every tick).
+- `mapper_node` + `claude_ros/mapping.py` (pure numpy): a log-odds occupancy grid
+  (`resolution_m`, `size_m` centred on the start). Each update takes the latest scan, predicts
+  the pose as `correction ∘ odom`, refines it by scan-to-map matching (`OccupancyMap.match`: a
+  coarse search over ±10 cm / ±6° with nearest-cell lookups, then a finer one with bilinear
+  lookups, on a likelihood field that fades over three cells from each wall; kept only if the
+  mean fit is at least `match_min_fit`, with a slight preference for the guess so a bare wall
+  can't let it slide) and inserts it (free cells along each beam, a hit at its end). It skips
+  matching while the odometry says the robot hasn't moved, and skips scans taken while turning
+  faster than `max_turn_rate_for_mapping`. `/map` is cropped to the known area and published
+  at `publish_rate_hz`. `/mapper/save` writes map_server `.pgm` + `.yaml` to `save_dir`. About
+  55 ms per update on a Pi 4. The LiDAR mounting comes from the `motion_controller` section of
+  `robot.yaml`: `robot.launch.py` copies it in (`_lidar_mounting`).
+- `camera_preview_node` subscribes to the raw camera only while `/camera/preview/compressed`
+  has subscribers, and sends 480 px JPEGs at 5 fps: raw frames are too big for Wi-Fi.
+- `dashboard_node` (laptop): `RobotLink` (the ROS node, spun in a background thread) keeps the
+  latest of everything under a lock; the Qt window (`python_qt_binding`, from ROS 2 Desktop)
+  polls `RobotLink.snapshot()` 10 times a second. Logic without Qt or ROS is in
+  `claude_ros/dashboard.py` (event log, map colours, view fit/zoom, reading formats). STOP
+  publishes a stop intent and the mission `stop`.
+- `dashboard.launch.py robot:=user@host` starts the robot over SSH (ROS 2 launch can't start
+  processes on another machine). On the Pi, `tools/robot_up.sh` loads ROS, the workspace and
+  the exports from `~/.bashrc` (which returns early for non-interactive shells), runs
+  `robot.launch.py` in its own session (`setsid`, with SIGINT restored by `env
+  --default-signal`, since bash starts background jobs with it ignored) writing to
+  `~/.ros/robot_memory/logs/`, streams the log back with `tail -F`, and sends the launch a
+  SIGINT when its SSH session process goes away. The dashboard node has `on_exit=Shutdown`, so
+  closing the window ends the SSH connection and with it the robot.
+- `fake_robot_node`: a simulated flat (ray-cast LiDAR, pseudo-3D camera, odometry with 4 %
+  turn and 6 % distance errors) publishing the robot's topics, for `demo:=true`. It exits if a
+  `motion_controller` node is on the network.
+
 ## Packages
 
 | Package | Executables | Notes |
 |---|---|---|
-| `claude_ros` | `claude_agent_node`, `motion_controller_node` | The brain + local controller. Launch files and `config/robot.yaml` live here. |
+| `claude_ros` | `claude_agent_node`, `motion_controller_node`, `mapper`, `camera_preview`, `mission`, `dashboard`, `fake_robot` | The brain, local controller, mapper and the laptop dashboard. Launch files (`robot.launch.py` on the robot, `dashboard.launch.py` on the laptop), `config/robot.yaml` and `rviz/ratangga.rviz` live here. |
 | `motor_driver` | `motor_driver_node`, `keyboard_controller` | L298N driver on `/cmd_vel`; keyboard teleop for testing. |
 | `ultrasonic_control` | `ultrasonic_publisher`, `cliff_publisher`, `motor_driver` (legacy) | Publishes `ultrasonic/range` and the IR edge sensors on `/cliff` (`use_cliff:=true`). The legacy `motor_driver` here is an old drive-until-obstacle demo; **never run it alongside `motor_driver_node`** (same GPIO pins). |
 | `py_hello_world` | `hello_pub`, `hello_sub` | ROS tutorial, unused by the robot. |
@@ -144,6 +188,8 @@ Pure logic is kept free of ROS imports so it unit-tests anywhere:
 `claude_ros/control.py` (ramping, speed caps, avoidance, e-stop, edges),
 `ultrasonic_control/cliff.py` (edge sensor debounce),
 `claude_ros/intent.py` (schema + validation), `claude_ros/memory.py` (note store),
+`claude_ros/mapping.py` (occupancy grid, scan matching, map files), `claude_ros/dashboard.py`
+(dashboard logic),
 `motor_driver/kinematics.py` (twist → wheel duty).
 Put new logic there and keep the `*_node.py` files as thin ROS wiring.
 
@@ -252,3 +298,9 @@ Most important on a new robot:
   `server-side-fallback-2026-07-01` beta on models that support it. Handle `stop_reason ==
   "refusal"` and API errors by publishing a stop intent; never block the ROS executor on the API.
 - Don't commit `build/`, `install/` or `log/`.
+- Don't name a node attribute after one rclpy's `Node` already uses (`_clients`,
+  `_publishers`, `_subscriptions`, `_timers`, ...): overwriting `_clients` made the executor
+  crash with `'str' object has no attribute '_executor_event'`.
+- `docs/media/dashboard_demo.mp4` / `.gif` were recorded from the real dashboard window
+  against `fake_robot` with `QT_QPA_PLATFORM=offscreen` and `QWidget.grab()`, then encoded
+  with ffmpeg.

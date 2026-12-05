@@ -10,6 +10,8 @@ Subscribes:
 Publishes:
   /cmd_vel               geometry_msgs/Twist  (every tick, keeps the motor watchdog fed)
   /perception/summary    std_msgs/String      (JSON world summary consumed by the agent)
+  /odom                  nav_msgs/Odometry    (pose from the LiDAR-measured heading and distance
+                                               driven, frame odom -> base_link; for the mapper)
   /motor_driver/surface  std_msgs/String      (switches to carpet power if a goal stalls)
 
 Fixed turns (turn_deg) and fixed distances (distance_m) are goals: the controller measures
@@ -25,6 +27,7 @@ import time
 
 import rclpy
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -187,6 +190,8 @@ class MotionController(Node):
         self._cmd_lin = 0.0               # m commanded since the last scan was matched
         self._heading_source = 'commanded'
         self._drive_source = 'commanded'
+        self._x = self._y = 0.0           # position since start (odometer along the heading)
+        self._pose_odom = 0.0             # odometer reading the position was last advanced to
         self._intent_heading = 0.0        # heading / odometer when the current intent started
         self._intent_odom = 0.0
         self._goal = None                 # the fixed turn / distance in progress
@@ -210,6 +215,7 @@ class MotionController(Node):
         self.create_subscription(String, '/motor_driver/power', self._power_cb, latched)
         self._cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self._summary_pub = self.create_publisher(String, '/perception/summary', 10)
+        self._odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self._surface_pub = self.create_publisher(String, '/motor_driver/surface', 10)
 
         self.create_timer(1.0 / float(g('control_rate_hz').value), self._tick)
@@ -670,6 +676,25 @@ class MotionController(Node):
         msg.linear.x = float(self._state.linear)
         msg.angular.z = float(self._state.angular)
         self._cmd_pub.publish(msg)
+        self._publish_odom()
+
+    def _publish_odom(self):
+        """Advance the position by the distance driven since last time, along the heading."""
+        step = self._odom - self._pose_odom
+        self._pose_odom = self._odom
+        self._x += step * math.cos(self._heading)
+        self._y += step * math.sin(self._heading)
+        odom = Odometry()
+        odom.header.stamp = self.get_clock().now().to_msg()
+        odom.header.frame_id = 'odom'
+        odom.child_frame_id = 'base_link'
+        odom.pose.pose.position.x = self._x
+        odom.pose.pose.position.y = self._y
+        odom.pose.pose.orientation.z = math.sin(self._heading / 2.0)
+        odom.pose.pose.orientation.w = math.cos(self._heading / 2.0)
+        odom.twist.twist.linear.x = float(self._state.linear)     # commanded, not measured
+        odom.twist.twist.angular.z = float(self._state.angular)
+        self._odom_pub.publish(odom)
 
     def _publish_summary(self):
         now = time.monotonic()

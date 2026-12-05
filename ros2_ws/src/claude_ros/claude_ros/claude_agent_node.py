@@ -15,6 +15,8 @@ Publishes:
   /claude/say           std_msgs/String     (words for people nearby; feed a TTS node)
   /claude/note          std_msgs/String     (each new memory note)
   /claude/mission_status std_msgs/String    (JSON {mission, status, detail}; latched)
+  /claude/decision      std_msgs/String     (JSON {motion, reason, plan, latency_s, status}
+                                             per decision, for the dashboard)
 
 With no mission, or once Claude reports it done or impossible, the robot stands still and
 no API calls are made until a new mission arrives.
@@ -250,6 +252,7 @@ class ClaudeAgentNode(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, '/motor_driver/power', self._power_cb, latched)
         self._note_pub = self.create_publisher(String, '/claude/note', 10)
+        self._decision_pub = self.create_publisher(String, '/claude/decision', 10)
         self._status_pub = self.create_publisher(String, '/claude/mission_status', latched)
         # Not latched: an old mission must never restart by itself when the robot starts.
         self.create_subscription(String, '/claude/mission', self._mission_cb, 10)
@@ -478,6 +481,9 @@ class ClaudeAgentNode(Node):
         if decision['stop_distance_m']:
             motion += f' stop@{decision["stop_distance_m"]:.2f}m'
         self.get_logger().info(f'[{latency:.1f}s] {motion} | {decision["reason"]}')
+        self._decision_pub.publish(String(data=json.dumps(
+            {'motion': motion, 'reason': decision['reason'], 'plan': self._plan,
+             'latency_s': round(latency, 1), 'status': status})))
         if self._plan and status == 'working':
             self.get_logger().info(f'Plan: {self._plan}')
         if status != 'working':
