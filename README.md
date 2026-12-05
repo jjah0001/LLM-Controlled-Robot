@@ -843,7 +843,13 @@ Run the commands below on the Pi, in `~/LLM-Controlled-Robot/ros2_ws`.
    no images are arriving: look in the launch terminal for errors and check the table below.
    The camera log is long and colourful; an `INFO` line saying `Registered camera` is good.
    To see the picture, run `ros2 run rqt_image_view rqt_image_view` on a computer on the
-   same network (`sudo apt install ros-jazzy-rqt-image-view`).
+   same network (`sudo apt install ros-jazzy-rqt-image-view`). Without a screen, save one
+   picture while the robot runs, and copy it to your computer:
+   ```bash
+   python3 ~/LLM-Controlled-Robot/tools/camera_snapshot.py photo.jpg     # on the Pi
+   scp robot@ratangga.local:~/photo.jpg .                                # on your computer
+   ```
+   (`rpicam-still` / `cam` can't be used while the robot runs: the camera is busy.)
 
 | Problem | Fix |
 |---|---|
