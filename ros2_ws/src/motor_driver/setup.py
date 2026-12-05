@@ -22,6 +22,7 @@ setup(
         'console_scripts': [
             'motor_driver_node = motor_driver.motor_driver_node:main',
             'keyboard_controller = motor_driver.keyboard_controller:main',
+            'face_controller = motor_driver.face_controller:main',
         ],
     },
 )
