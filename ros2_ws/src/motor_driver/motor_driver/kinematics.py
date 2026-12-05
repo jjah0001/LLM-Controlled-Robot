@@ -36,6 +36,15 @@ def command_min_duty(left, right, min_duty, spin_min_duty, max_duty):
     return min_duty
 
 
+def boosted_min_duty(min_duty, boost, max_duty):
+    """Raise the minimum duty by a stall boost (extra % from the motion controller).
+
+    The boost lifts the slow end of the range, where wheels stall on carpet, and never goes
+    past ``max_duty``.
+    """
+    return min(max_duty, min_duty + max(0.0, float(boost)))
+
+
 def duty_range(surface, presets, min_override, max_duty):
     """Resolve the (min_duty, max_duty) pair for a floor surface.
 
@@ -103,3 +112,7 @@ class StartKick:
         if kick_s > 0.0 and now - self._since < kick_s:
             return max(duty, kick_duty)
         return duty
+
+    def restart(self):
+        """Kick again on the next command, as if the wheel were starting from rest."""
+        self._sign = 0

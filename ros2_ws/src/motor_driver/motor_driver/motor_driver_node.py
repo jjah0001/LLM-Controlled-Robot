@@ -12,7 +12,9 @@ Motor power (PWM duty) can be changed while running, e.g. for carpet:
   ros2 param set /motor_driver min_duty 75.0         # override any preset (-1 = off)
   ros2 param set /motor_driver kick_s 0.25           # full-power burst when a wheel starts
   ros2 topic pub --once /motor_driver/surface std_msgs/String "{data: carpet}"
-The active setting is published (latched) on /motor_driver/power as JSON.
+When the wheels stall, motion_controller sends extra duty on /motor_driver/boost
+(std_msgs/Float32, %): it raises the minimum duty (never past max_duty) and kicks the wheels
+again. The active setting is published (latched) on /motor_driver/power as JSON.
 """
 import json
 import time
@@ -24,12 +26,12 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 import RPi.GPIO as GPIO
 
 from motor_driver.kinematics import (
-    SURFACES, DutySlew, StartKick, command_min_duty, duty_range, fraction_to_duty,
-    twist_to_wheels)
+    SURFACES, DutySlew, StartKick, boosted_min_duty, command_min_duty, duty_range,
+    fraction_to_duty, twist_to_wheels)
 
 # BCM pins. Motor A = left, motor B = right.
 IN1, IN2, ENA = 17, 22, 18
@@ -94,6 +96,7 @@ class MotorDriver(Node):
         self.inv_r = -1.0 if g('invert_right') else 1.0
         self.duty_rise = max(0.0, float(g('duty_rise_per_s')))
         self.brake = bool(g('brake_on_stop'))
+        self.boost = 0.0                    # extra % duty while the wheels stall
 
         GPIO.setwarnings(False)
         GPIO.setmode(GPIO.BCM)
@@ -114,6 +117,7 @@ class MotorDriver(Node):
         self.add_on_set_parameters_callback(self._on_params)
         self.create_subscription(Twist, '/cmd_vel', self._cmd_cb, 10)
         self.create_subscription(String, '/motor_driver/surface', self._surface_cb, 10)
+        self.create_subscription(Float32, '/motor_driver/boost', self._boost_cb, 10)
         self.create_timer(0.1, self._watchdog)
         self.get_logger().info(
             f'Motor driver ready: {self.max_wheel:.2f} m/s at 100% duty, '
@@ -175,17 +179,30 @@ class MotorDriver(Node):
         if not result.successful:
             self.get_logger().warn(f'Could not switch to {surface}: {result.reason}')
 
+    def _boost_cb(self, msg: Float32):
+        boost = min(100.0, max(0.0, float(msg.data)))
+        if boost == self.boost:
+            return
+        if boost > self.boost:
+            # The wheels are stuck: give them a fresh start kick as well as more power.
+            self._kick_a.restart()
+            self._kick_b.restart()
+        self.boost = boost
+        self._publish_power()
+
     def _publish_power(self):
         self.get_logger().info(
             f'Motor power: surface={self.surface}, duty {self.min_duty:.0f}-{self.max_duty:.0f}%'
             + (' (min_duty override)' if self.min_override >= 0 else
                f', turning on the spot from {self.spin_min_duty():.0f}%')
             + (f', start kick {self.kick_duty:.0f}% for {self.kick_s:.2f}s'
-               if self.kick_s > 0 else ''))
+               if self.kick_s > 0 else '')
+            + (f', stall boost +{self.boost:.0f}%' if self.boost > 0 else ''))
         self._power_pub.publish(String(data=json.dumps({
             'surface': self.surface, 'min_duty': self.min_duty, 'max_duty': self.max_duty,
             'spin_min_duty': self.spin_min_duty(),
-            'override': self.min_override >= 0, 'kick_s': self.kick_s})))
+            'override': self.min_override >= 0, 'kick_s': self.kick_s,
+            'boost_pct': self.boost})))
 
     def _cmd_cb(self, msg: Twist):
         self._last_cmd = self.get_clock().now()
@@ -203,6 +220,7 @@ class MotorDriver(Node):
         # Forward = IN2 high on the left motor and IN3 high on the right (as wired).
         now = time.monotonic()
         lo = command_min_duty(left, right, self.min_duty, self.spin_min_duty(), self.max_duty)
+        lo = boosted_min_duty(lo, self.boost, self.max_duty)
         self._set(self.pwm_a, IN2, IN1, left, self._kick_a, self._slew_a, now, lo)
         self._set(self.pwm_b, IN3, IN4, right, self._kick_b, self._slew_b, now, lo)
         self._stopped = left == 0.0 and right == 0.0

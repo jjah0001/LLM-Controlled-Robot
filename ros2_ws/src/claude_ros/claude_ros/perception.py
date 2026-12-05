@@ -313,3 +313,39 @@ def estimate_drive(key: np.ndarray, angles: np.ndarray, ranges: np.ndarray,
     again = estimate_translation(key, angles, ranges, rot, dist, span=0.05, bin_deg=bin_deg,
                                  min_overlap=min_overlap, outlier_m=outlier_m)
     return (dist if again is None else again), rot
+
+
+def moved_since(key: np.ndarray, angles: np.ndarray, ranges: np.ndarray,
+                clearance_then: float | None = None, clearance_now: float | None = None,
+                turning_only: bool = False, min_turn_rad: float = math.radians(3.0),
+                min_move_m: float = 0.02, max_clearance_m: float = 5.0):
+    """Has the robot moved since ``key`` (a range profile) was scanned? For stall detection.
+
+    Returns True when it turned at least ``min_turn_rad`` or drove at least ``min_move_m``,
+    False when it clearly stayed put, and None when the scans can't tell, so a caller never
+    decides the wheels are stuck on a guess.
+
+    A turn shows in the whole scan. Driving straight doesn't always: a bare corridor looks
+    the same wherever the robot is along it. What reliably shows it is the distance to
+    whatever lies in the direction of travel (``clearance_then`` / ``clearance_now``: the
+    corridor clearance ahead, or behind when reversing, at the start of the window and now),
+    which changes one for one with the distance driven. So "stayed put" needs that clearance
+    at both ends of the window, within ``max_clearance_m``, unless only a turn on the spot
+    was commanded (``turning_only``), which the heading alone settles.
+    """
+    if angles.size == 0:
+        return None
+    rot = estimate_rotation(key, range_profile(angles, ranges))
+    if rot is None:
+        return None
+    if abs(rot) >= min_turn_rad:
+        return True
+    if turning_only:
+        return False
+    dist = estimate_translation(key, angles, ranges, rotation=rot, span=0.5)
+    if dist is not None and abs(dist) >= min_move_m:
+        return True
+    if clearance_then is None or clearance_now is None or max(
+            clearance_then, clearance_now) > max_clearance_m:
+        return None
+    return bool(abs(clearance_now - clearance_then) >= min_move_m)

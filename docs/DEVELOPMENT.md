@@ -105,9 +105,20 @@ latency); a local controller runs at 20 Hz and owns smoothness and safety.
      `drive_correct_m` makes up to `max_corrections` slow corrections;
   4. reports the result in the summary's `last_goal` and logs `Turn done:` / `Drive done:`.
   If a move times out without the safety layer holding it back, it is still checked and
-  corrected; if the safety layer blocked it, it ends as `blocked`. A goal driven for
-  `stall_window_s` with no measured motion switches the motors to carpet power
-  (`auto_carpet_on_stall`) and flags `stalled`.
+  corrected; if the safety layer blocked it, it ends as `blocked`.
+- **Stalls, in every kind of move** (`_watch_motion`, `stall.py`): while the wheels are driven
+  and the safety layer isn't holding them, each `stall_window_s` the scan from the start of the
+  window is compared with the current one by `perception.moved_since`: moved = turned at
+  least 3 deg, or scan matching or the corridor clearance in the direction of travel shows
+  2 cm. "Stayed put" needs that clearance at both ends of the window (within 5 m), because a
+  bare corridor looks the same all along it; otherwise the verdict is None and nothing
+  changes. A stall switches to carpet power (`auto_carpet_on_stall`), adds
+  `stall_boost_step_pct` on `/motor_driver/boost` (std_msgs/Float32; the motor driver adds it
+  to its minimum duty, capped at `max_duty`, and restarts the start kick) and flags
+  `stalled`. Still stalled at `stall_boost_max_pct`: the move stops (a goal ends as `stuck`)
+  and the summary flags `stuck` for 10 s. `stall_boost_ease_after_s` of free driving takes
+  `stall_boost_ease_pct` off; switching to `hard_floor` drops the boost. The summary carries
+  `power_boost_pct`, and `/motor_driver/power` carries `boost_pct`.
 - Scan matching only knows angles modulo 360 degrees, and a fast spin between two scans can
   match the wrong way round, so the robot used to lose count of whole turns (spin 370, log
   10). Three guards stop that: each scan-to-scan match searches around the turn predicted

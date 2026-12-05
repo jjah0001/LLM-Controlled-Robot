@@ -67,13 +67,19 @@ heading.turned_recently_deg = how far you turned over the last window_s seconds 
 it shows when you are going round in circles. goal = the fixed turn or distance still running \
 (null when none). last_goal = how your last fixed turn or distance really ended: what you \
 asked, what the LiDAR measured, the error, how many small corrections the controller made, \
-and result ("done", "blocked" = the safety layer stopped it, "replaced", "lost_count" = the \
-robot spun far more than the LiDAR could follow, so it stopped and your heading is unreliable: \
+and result ("done", "blocked" = the safety layer stopped it, "replaced", "stuck" = no \
+motion even at full motor power, "lost_count" = the robot spun far more than the LiDAR could follow, so it stopped and your heading is unreliable: \
 look around before trusting heading_deg). calibration = what \
 your body has learned about the current floor (turn_rate_scale and drive_speed_scale = real \
 / commanded speed; far from 1 means the floor is grabbing or slipping). A "stalled" flag \
-means the wheels were driven but the LiDAR saw no motion.
-- motor_power: the motors' current floor mode and PWM duty range.
+means the wheels were driven but the LiDAR saw no motion: your body then raises the motor \
+power by itself, a step at a time (power_boost_pct = extra PWM duty %), and lowers it again \
+once you drive freely, so keep going calmly. A "stuck" flag means you didn't move even at \
+full power and your body stopped you: more power won't help (probably wedged on something \
+low your sensors can't see), so don't push the same way again; back off a little or turn \
+toward open floor and try another line, and ask for help if it keeps happening.
+- motor_power: the motors' current floor mode and PWM duty range (boost_pct = extra duty \
+added while the wheels stall).
 - recent_decisions_oldest_first: your last few decisions, each with the front clearance and \
 heading at the time. If you kept asking to move but the distances stayed the same, you are \
 probably stalled.

@@ -786,7 +786,10 @@ class Dashboard(QMainWindow):
             b.setChecked(name == surface)
         flags = sm.get('controller_flags') or []
         bad = [f for f in flags if f.startswith(('blocked', 'emergency', 'cliff', 'no_',
-                                                 'stalled'))]
+                                                 'stalled', 'stuck'))]
+        boost = sm.get('power_boost_pct')
+        if boost:
+            bad.append(f'motor power +{boost}%')
         if bad:
             self.flags.setText('<span style="color:#ff7b72">⚠ ' + ', '.join(bad) + '</span>')
         elif sm:

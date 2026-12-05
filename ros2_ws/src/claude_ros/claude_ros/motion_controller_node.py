@@ -12,12 +12,18 @@ Publishes:
   /perception/summary    std_msgs/String      (JSON world summary consumed by the agent)
   /odom                  nav_msgs/Odometry    (pose from the LiDAR-measured heading and distance
                                                driven, frame odom -> base_link; for the mapper)
-  /motor_driver/surface  std_msgs/String      (switches to carpet power if a goal stalls)
+  /motor_driver/surface  std_msgs/String      (switches to carpet power if the wheels stall)
+  /motor_driver/boost    std_msgs/Float32     (extra PWM duty %, raised while the wheels stall)
 
 Fixed turns (turn_deg) and fixed distances (distance_m) are goals: the controller measures
 them with the LiDAR, stops early by the coast it has learned for the current floor, and once
 the robot has settled it checks the result and makes up to max_corrections small, slow moves
 to close any remaining error. What it learns per floor is saved to calibration_file.
+
+Whenever the wheels are driven, by any kind of move, the LiDAR checks once per
+stall_window_s that the robot really moved. If it didn't, the motors get more power, step by
+step (stall.StallBoost); if it still doesn't move at full power, the controller stops and
+flags "stuck" so Claude tries another way.
 """
 import collections
 import dataclasses
@@ -32,9 +38,9 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan, Range
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 
-from claude_ros import calibration as cal_mod, control, intent as intent_mod, perception
+from claude_ros import calibration as cal_mod, control, intent as intent_mod, perception, stall
 
 BLOCKING_FLAGS = ('blocked', 'emergency', 'cliff', 'no_forward', 'no_rear', 'no_cliff')
 CLOSING_WINDOW_S = 0.3      # front clearance history used to measure the approach speed
@@ -108,7 +114,11 @@ class MotionController(Node):
         p('max_real_turn_rate', 1.5)    # rad/s: cap on how fast the robot really spins (learned
         #                                 scale), so the LiDAR can follow it between scans
         p('stall_window_s', 1.5)        # moving for this long with no measured motion = stalled
-        p('auto_carpet_on_stall', True)  # switch the motors to carpet power when a goal stalls
+        p('auto_carpet_on_stall', True)  # switch the motors to carpet power when the wheels stall
+        p('stall_boost_step_pct', 10.0)  # extra PWM duty added per stall
+        p('stall_boost_max_pct', 45.0)   # most extra duty; still stalled with this = stuck
+        p('stall_boost_ease_after_s', 10.0)  # driving this long without a stall ...
+        p('stall_boost_ease_pct', 5.0)   # ... lowers the extra duty by this much
         p('use_cliff_sensors', False)   # True: no travel unless /cliff is fresh and clear
         p('cliff_timeout_s', 0.3)
         # LiDAR mounting / robot footprint
@@ -151,6 +161,11 @@ class MotionController(Node):
         self.stall_window = float(g('stall_window_s').value)
         self.max_real_turn = float(g('max_real_turn_rate').value)
         self.auto_carpet = bool(g('auto_carpet_on_stall').value)
+        self._boost = stall.StallBoost(
+            step_pct=max(0.0, float(g('stall_boost_step_pct').value)),
+            max_pct=max(0.0, float(g('stall_boost_max_pct').value)),
+            ease_after_s=float(g('stall_boost_ease_after_s').value),
+            ease_pct=max(0.0, float(g('stall_boost_ease_pct').value)))
         self.us_to_front = float(g('ultrasonic_to_front_m').value)
         self.use_cliff = bool(g('use_cliff_sensors').value)
         self.cliff_timeout = float(g('cliff_timeout_s').value)
@@ -196,8 +211,12 @@ class MotionController(Node):
         self._intent_odom = 0.0
         self._goal = None                 # the fixed turn / distance in progress
         self._last_goal = None            # how the last one ended, for Claude
-        self._stall_log = collections.deque()     # (time, progress) while a goal is moving
+        self._stall_log = collections.deque()     # (time, progress) while a goal settles
         self._stalled_t = -math.inf
+        self._stuck_t = -math.inf
+        self._watch_key = None            # scan profile at the start of this stall window
+        self._watch_t = -math.inf
+        self._watch_clear = (None, None)  # front and rear clearance then
         self._front_log = collections.deque()     # (time, LiDAR front clearance) per scan
         self._closing = None                      # measured approach speed ahead (m/s)
         self._rear_log = collections.deque()      # the same behind, for reversing
@@ -217,6 +236,7 @@ class MotionController(Node):
         self._summary_pub = self.create_publisher(String, '/perception/summary', 10)
         self._odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self._surface_pub = self.create_publisher(String, '/motor_driver/surface', 10)
+        self._boost_pub = self.create_publisher(Float32, '/motor_driver/boost', 10)
 
         self.create_timer(1.0 / float(g('control_rate_hz').value), self._tick)
         self.create_timer(1.0 / float(g('summary_rate_hz').value), self._publish_summary)
@@ -255,11 +275,12 @@ class MotionController(Node):
         ang, rng = perception.scan_to_polar(
             msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max,
             self.geom)
-        self._update_closing(now, perception.corridor_clearance(ang, rng, self.geom))
-        self._rear_closing = self._track_closing(
-            self._rear_log, now, perception.corridor_clearance(ang, rng, self.geom, forward=False),
-            self.scan_timeout)
+        front = perception.corridor_clearance(ang, rng, self.geom)
+        rear = perception.corridor_clearance(ang, rng, self.geom, forward=False)
+        self._update_closing(now, front)
+        self._rear_closing = self._track_closing(self._rear_log, now, rear, self.scan_timeout)
         profile = perception.range_profile(ang, rng)
+        self._watch_motion(now, ang, rng, profile, front, rear)
         cal = self._cal()
         cmd_rot, cmd_lin = self._cmd_rot, self._cmd_lin
         self._cmd_rot = self._cmd_lin = 0.0
@@ -384,6 +405,9 @@ class MotionController(Node):
             return
         if surface != self._surface:
             self._surface = surface
+            if surface != 'carpet' and self._boost.boost_pct > 0.0:
+                self._boost.reset()     # a hard floor needs no extra push: don't lurch
+                self._publish_boost()
             known = 'learned' if surface in self.calibrations.surfaces else 'default'
             self.get_logger().info(f'Floor is now {surface}: using its {known} calibration.')
 
@@ -544,7 +568,6 @@ class MotionController(Node):
                 self._end_goal('lost_count')
                 return
             else:
-                self._check_stall(now, goal)
                 return
         # Settled once the LiDAR has seen no motion for a moment (it can coast for a while on
         # some floors), or after a few seconds whatever happens.
@@ -559,32 +582,57 @@ class MotionController(Node):
             self._stall_log.clear()
             self._settle_goal(now)
 
-    def _check_stall(self, now: float, goal: Goal):
-        """Wheels commanded to move but the LiDAR sees no motion: likely too little power."""
-        moving = (abs(self._state.linear) >= 0.04 if goal.kind == 'drive'
-                  else abs(self._state.angular) >= 0.3)
-        source = self._drive_source if goal.kind == 'drive' else self._heading_source
-        if not moving or goal.blocked or source != 'lidar':
-            self._stall_log.clear()
+    # ── Stalls: wheels driven but the robot doesn't move ──────────────────────
+
+    def _wheels_driven(self) -> bool:
+        """The controller is really driving the wheels, not holding them still for safety."""
+        st = self._state
+        return ((abs(st.linear) >= 0.04 or abs(st.angular) >= 0.3)
+                and not any(f.startswith(BLOCKING_FLAGS) for f in st.flags))
+
+    def _watch_motion(self, now: float, ang, rng, profile, front, rear):
+        """Once per stall window of driving, check with the LiDAR that the robot really moved."""
+        if not self._wheels_driven():
+            self._watch_key = None
             return
-        log = self._stall_log
-        log.append((now, self._progress(goal)))
-        if now - log[0][0] < self.stall_window:
+        if self._watch_key is None:
+            self._watch_key, self._watch_t, self._watch_clear = profile, now, (front, rear)
             return
-        moved = abs(log[-1][1] - log[0][1])
-        while now - log[0][0] > self.stall_window:
-            log.popleft()
-        if moved >= (0.01 if goal.kind == 'drive' else math.radians(3.0)):
+        if now - self._watch_t < self.stall_window:
             return
-        log.clear()
-        self._stalled_t = now
-        if self.auto_carpet and self._surface != 'carpet':
-            self.get_logger().warn('Wheels stalled during a fixed move: switching to carpet '
-                                   'power.')
-            self._surface_pub.publish(String(data='carpet'))
-        else:
-            self.get_logger().warn('Wheels stalled during a fixed move.',
-                                   throttle_duration_sec=5.0)
+        linear = self._state.linear
+        then = self._watch_clear[0] if linear >= 0.0 else self._watch_clear[1]
+        moved = perception.moved_since(
+            self._watch_key, ang, rng, clearance_then=then,
+            clearance_now=front if linear >= 0.0 else rear,
+            turning_only=abs(linear) < 0.04)
+        self._watch_key, self._watch_t, self._watch_clear = profile, now, (front, rear)
+        event = self._boost.update(moved, self.stall_window)
+        if event == 'boost':
+            self._stalled_t = now
+            self.get_logger().warn(
+                f'Wheels stalled (no motion in {self.stall_window:.1f} s): motor power '
+                f'+{self._boost.boost_pct:.0f}% duty.')
+            if self.auto_carpet and self._surface != 'carpet':
+                self.get_logger().warn('Switching the motors to carpet power.')
+                self._surface_pub.publish(String(data='carpet'))
+            self._publish_boost()
+        elif event == 'stuck':
+            self._stalled_t = self._stuck_t = now
+            self.get_logger().warn(
+                f'Stuck: no motion even at +{self._boost.boost_pct:.0f}% motor power. '
+                'Stopping; Claude has to try another way.')
+            if self._goal is not None:
+                self._end_goal('stuck')
+            self._begin_intent(control.Intent(reason='stuck'))
+            self._watch_key = None
+        elif event == 'ease':
+            self.get_logger().info(
+                f'Moving freely: motor power boost down to +{self._boost.boost_pct:.0f}%.')
+            self._publish_boost()
+
+    def _publish_boost(self):
+        self._boost_pub.publish(Float32(data=float(self._boost.boost_pct)))
 
     # ── Fusion ────────────────────────────────────────────────────────────────
 
@@ -715,6 +763,8 @@ class MotionController(Node):
         flags = list(self._state.flags)
         if now - self._stalled_t < 3.0:
             flags.append('stalled')
+        if now - self._stuck_t < 10.0:
+            flags.append('stuck')
         summary['controller_flags'] = flags
         summary['active_intent'] = {
             'linear': self._intent.linear, 'angular': self._intent.angular,
@@ -751,6 +801,8 @@ class MotionController(Node):
             'turn_rate_scale': round(cal.turn_scale, 2),
             'drive_speed_scale': round(cal.drive_scale, 2),
         }
+        summary['power_boost_pct'] = round(self._boost.boost_pct)
+        self._publish_boost()           # also keeps a restarted motor driver up to date
         summary['limits'] = {'max_linear_mps': self.limits.max_linear,
                              'max_angular_radps': self.limits.max_angular,
                              'stop_distance_m': control.limits_for(

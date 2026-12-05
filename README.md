@@ -981,6 +981,19 @@ Ratangga can also switch the preset itself. If it keeps asking to move but its d
 don't change, it assumes the wheels are stalling and switches to `carpet`. It switches back
 when the camera shows a hard floor again.
 
+**Getting unstuck by itself.** Whenever the wheels are driven, the LiDAR checks every 1.5 s
+that the robot really moved: that it turned, or that the distance to whatever is ahead (or
+behind, when reversing) changed. If it didn't, the robot is stuck in the carpet, so it adds
+10 % motor power (PWM duty) and kicks the wheels again, and keeps adding until it moves, up to
+`max_duty`. After 10 s of driving freely the extra power comes off again, 5 % at a time, so it
+doesn't lurch on an easier floor. If it still doesn't move at full power, more power won't help
+(it is probably wedged on a rug edge, cable or door threshold), so it stops, flags `stuck`, and
+Claude backs off or tries another way. The dashboard shows `stalled`, `stuck` and the extra
+power (`motor power +20%`) under **Robot**, and the log says `Wheels stalled ...: motor power
++20% duty`. The steps are `stall_boost_*` under `motion_controller:` in `config/robot.yaml`.
+In a long, bare corridor with nothing within 5 m ahead, the LiDAR can't see forward motion,
+so it never boosts there.
+
 **Finding your numbers automatically:** point the robot at a wall or large piece of furniture
 1.5-3 m ahead, with about 0.8 m clear behind, on the floor you want to measure. Start the robot
 without Claude, in that floor's mode, and run the tool in a second terminal:

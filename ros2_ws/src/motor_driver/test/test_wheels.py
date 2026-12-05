@@ -69,3 +69,20 @@ def test_turning_on_the_spot_gets_more_power():
     assert command_min_duty(0.2, 0.4, 50.0, 80.0, 100.0) == 50.0     # curve
     assert command_min_duty(-0.2, 0.2, 50.0, 80.0, 70.0) == 70.0     # never above max
     assert command_min_duty(-0.2, 0.2, 60.0, 40.0, 100.0) == 60.0    # never below min
+
+
+def test_stall_boost_raises_min_duty_but_not_past_max():
+    from motor_driver.kinematics import boosted_min_duty
+    assert boosted_min_duty(25.0, 0.0, 70.0) == 25.0
+    assert boosted_min_duty(25.0, 20.0, 70.0) == 45.0
+    assert boosted_min_duty(65.0, 20.0, 70.0) == 70.0      # a spin preset near the cap
+    assert boosted_min_duty(25.0, -5.0, 70.0) == 25.0      # never lowers the power
+
+
+def test_start_kick_restarts_on_request():
+    kick = StartKick()
+    assert kick.apply(30.0, 0.5, 0.0, 60.0, 0.2) == 60.0   # starting: kick
+    assert kick.apply(30.0, 0.5, 1.0, 60.0, 0.2) == 30.0   # cruising: no kick
+    kick.restart()                                         # stalled: kick again
+    assert kick.apply(30.0, 0.5, 1.1, 60.0, 0.2) == 60.0
+    assert kick.apply(30.0, 0.5, 1.4, 60.0, 0.2) == 30.0

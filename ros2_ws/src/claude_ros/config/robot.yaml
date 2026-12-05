@@ -64,8 +64,16 @@ motion_controller:
     max_real_turn_rate: 1.5       # rad/s the robot really spins at most: the commanded turn rate
                                   # is scaled down on floors where it spins faster than asked,
                                   # so the LiDAR never loses count of a turn between scans
+    # Stalls: in any move, the LiDAR checks every stall_window_s that the robot really moved
+    # (turned, or the distance to whatever is ahead / behind changed). If not, the motors get
+    # more power, step by step; still stalled at the most = "stuck": it stops and Claude
+    # tries another way. A bare corridor with nothing ahead can't show a stall: no boost there.
     stall_window_s: 1.5           # driven this long with no motion seen = stalled
     auto_carpet_on_stall: true    # then switch the motors to carpet power by itself
+    stall_boost_step_pct: 10.0    # ... and add this much PWM duty (with a fresh start kick)
+    stall_boost_max_pct: 45.0     # most extra duty: 25 % carpet_min_duty + 45 = max_duty 70 %
+    stall_boost_ease_after_s: 10.0  # after driving this long without a stall ...
+    stall_boost_ease_pct: 5.0     # ... take this much extra duty off again
 
 claude_agent:
   ros__parameters:
